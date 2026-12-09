@@ -1,0 +1,117 @@
+"""SKY-Piano audit on a tiny synthetic copy (no real data, no GPU).
+
+    cd vision_transcription && python -m pytest tests/test_sky_audit.py -q
+"""
+import csv
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from pianovam_vision import sky_audit as A
+
+pretty_midi = pytest.importorskip("pretty_midi")
+cv2 = pytest.importorskip("cv2")
+
+HEADER = ["onset", "offset", "pitch", "velocity", "hand", "finger", "tier",
+          "ambiguity", "candidates", "confidence"]
+# (onset, pitch, hand, finger, tier): a right-hand chord C4-E4-G4 = 1-3-5 and a
+# left-hand chord C3-G3 = 5-1 (1 = thumb), then single notes
+NOTES = [(0.50, 60, "R", 1, "A"), (0.50, 64, "R", 3, "A"), (0.51, 67, "R", 5, "B"),
+         (0.52, 48, "L", 5, "A"), (0.52, 55, "L", 1, "A"),
+         (1.10, 62, "R", 2, "C"), (1.70, 50, "L", 4, "A"), (2.30, 65, "R", 4, "A")]
+
+
+def _midi(path: Path, onsets, pitches, pedal=True):
+    pm = pretty_midi.PrettyMIDI()
+    inst = pretty_midi.Instrument(0)
+    for t, p in zip(onsets, pitches):
+        inst.notes.append(pretty_midi.Note(velocity=70, pitch=int(p), start=float(t), end=float(t) + 0.3))
+    if pedal:
+        inst.control_changes += [pretty_midi.ControlChange(64, 100, 0.4),
+                                 pretty_midi.ControlChange(64, 0, 2.0)]
+    pm.instruments.append(inst)
+    pm.write(str(path))
+
+
+def _video(path: Path, seconds=3.0, fps=30.0):
+    w = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (64, 48))
+    for i in range(int(seconds * fps)):
+        w.write(np.full((48, 64, 3), i % 255, np.uint8))
+    w.release()
+
+
+@pytest.fixture
+def sky(tmp_path):
+    root = tmp_path / "Sky_piano"
+    played = root / "data/P01/technique1/scale_c/r1"
+    quant = root / "data/P03/graded/clementi/r1"
+    take = root / "data/P03/takes/240828_t01"
+    for d in (played, quant, take, root / "metadata"):
+        d.mkdir(parents=True)
+    _midi(played / "midi.mid", [n[0] for n in NOTES], [n[1] for n in NOTES])
+    with open(played / "fingering.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(HEADER)
+        for t, p, h, fi, ti in NOTES:
+            w.writerow([t, t + 0.3, p, 70, h, fi, ti, 0, "", 0.9])
+    _video(played / "top.mp4")
+    rng = np.random.default_rng(0)
+    grid = 0.037 + 0.125 * np.sort(rng.choice(np.arange(1, 40), 20, replace=False))
+    _midi(quant / "midi.mid", grid, 60 + rng.integers(-12, 12, 20), pedal=False)
+    _video(quant / "top.mp4", seconds=6.0, fps=59.94)
+    _midi(take / "midi.mid", grid, np.full(20, 60), pedal=False)
+    with open(root / "metadata/performances.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["path", "participant_id", "task", "session"])
+        w.writerow(["data/P01/technique1/scale_c/r1", "P01", "technique1", "220819"])
+        w.writerow(["data/P03/graded/clementi/r1", "P03", "graded", "240828"])
+    return root
+
+
+def test_session_key_and_grid():
+    assert A.session_key("2022-08-19") == "220819"
+    assert A.session_key(240828) == "240828"
+    t = 0.041 + 0.125 * np.arange(30)                       # any phase of the grid
+    r, frac = A.grid_stats(t)
+    assert r > 0.999 and frac == 1.0
+    played = np.random.default_rng(1).uniform(0, 30, 200)
+    assert A.grid_stats(played)[0] < 0.3
+    chords = np.repeat(np.random.default_rng(2).uniform(0, 30, 20), 4)  # counted once
+    assert A.grid_stats(chords)[0] < 0.6
+
+
+def test_fingering_columns_and_values():
+    c = A.fingering_columns(HEADER)
+    assert (c["onset"], c["pitch"], c["hand"], c["finger"], c["tier"]) == (0, 2, 4, 5, 6)
+    c2 = A.fingering_columns(["note_onset_s", "midi_pitch", "hand_label", "finger_id", "tier",
+                              "finger_candidates", "confidence"])
+    assert (c2["onset"], c2["pitch"], c2["hand"], c2["finger"]) == (0, 1, 2, 3)
+    assert A.norm_hand("left") == "L" and A.norm_hand("RH") == "R"
+    assert A.norm_finger("R3") == 3 and A.norm_finger("") is None
+
+
+def test_audit_end_to_end(sky, tmp_path, capsys):
+    out = tmp_path / "out"
+    A.main(["--root", str(sky), "--out", str(out), "--workers", "1", "--no_ffprobe"])
+    text = capsys.readouterr().out
+    rows = {r["clip"]: r for r in csv.DictReader(open(out / "clips.csv", newline=""))}
+    played, quant = rows["P01/technique1/scale_c/r1"], rows["P03/graded/clementi/r1"]
+    # quantisation found in the 2024 clip only, whatever the grid phase
+    assert float(quant["R125_on"]) > 0.99 and float(quant["grid_on"]) == 1.0
+    assert float(played["R125_on"]) < 0.9
+    assert "sessions 240828 -> re-download" in text
+    # video header: fps and length; video minus MIDI end
+    assert abs(float(quant["fps"]) - 59.94) < 0.01 and abs(float(played["video_s"]) - 3.0) < 0.05
+    assert abs(float(played["video_minus_midi"]) - (3.0 - 2.6)) < 0.05
+    # fingering rows all match MIDI notes; pedal: note-offs inside the pedal counted
+    assert float(played["f_match"]) == 1.0 and float(played["midi_covered"]) == 1.0
+    assert 0 < float(played["off_in_pedal"]) < 1
+    # semantics: right-hand chords "same" direction, left-hand "opposite" (1 = thumb)
+    assert "R tiers A+B: same 3, opposite 0" in text
+    assert "L tiers A+B: same 0, opposite 1" in text
+    assert "left hand lower on average in" in text
+    # sessions from performances.csv; the take is read
+    assert played["session"] == "220819" and quant["session"] == "240828"
+    assert (out / "takes.csv").exists()
+    assert "metadata/videos.csv missing" in text

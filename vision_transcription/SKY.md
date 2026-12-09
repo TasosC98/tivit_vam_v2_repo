@@ -1,0 +1,108 @@
+# SKY-Piano: notes and hands on a third dataset (branch `KeyWise-SKY`)
+
+Goal: the paper-1 note experiments (KeyWise, unchanged recipe) and the KeyWise-H hand /
+finger experiments on SKY-Piano, run by one restartable runner. SKY-Piano is the first
+dataset whose finger labels come from motion capture rather than from MediaPipe, so it is
+the independent test of the hand model. Branch `KeyWise-SKY` = `KeyWise-R3` (a25829a) +
+this work. SKY results go to paper 2 / reports, not into paper 1.
+
+Rules kept from paper 1 (anything else is a new, named variant, never "KeyWise"):
+4-corner homography to a 1408x112 strip, 88 tiles, 30 fps labels, the vam_full recipe,
+checkpoint = best valid onset F1, thresholds from valid (`full_f1`), test never used for
+a choice, 3 seeds, all runs reported, Wilcoxon + Holm + bootstrap (`paper/compare_runs.py`).
+Video only: audio, mocap (`hand.csv`, `body.csv`) and fingering are never model inputs.
+SKY gives no keyboard corners: we set them ourselves (as for R3) and say so.
+
+## 1. The dataset
+
+SKY-Piano (arXiv 2607.27296, ISMIR 2026), Hugging Face `SKY-Piano/SKY-Piano` (gated),
+CC BY-NC-ND 4.0 + research permission: code, predictions and benchmark numbers may be
+published; **no SKY file, frame, landmark file or picture goes into this repository**.
+
+* Server copy: `/raid_storage/data_achatzigiannis/Sky_piano` (downloaded 2026-11-18 as card
+  v0.3.5). `HF_HOME=/raid_storage/data_achatzigiannis/.hf_cache` must be exported BEFORE
+  `hf auth login` (the token is stored under it).
+* Layout: `data/P<id>/<task>/<piece>/r<n>/` = one performance clip: `top.mp4` (+ `left`,
+  `right`, `right_low`), `midi.mid`, `audio.wav`, `hand.csv` (mocap markers, 120 fps),
+  `hand_suspect_mask.csv`, `body.csv`, `fingering.csv(.gz)`; `data/P<id>/takes/` = whole
+  takes (MIDI/audio/mocap, no fingering; ignored); `metadata/performances.csv`,
+  `participants.csv`, `pieces.csv`, `takes.csv`.
+* Piano: Yamaha Disklavier DC7X ENPRO (velocity, pedals). Audio, MIDI and mocap share one
+  clock; the video does not (see sync).
+* **Version trap.** Card v0.3.16: "From 0.3.16 the MIDI of the 2024 sessions carries the
+  played timing: earlier versions held it ... note-ons quantized to a 125 ms grid". Our
+  copy is v0.3.5, so 240523 / 240828 are probably quantised: checked by `sky_audit`
+  (R125); if so, those files are downloaded again before any onset is scored. v0.3.16 also
+  adds `metadata/videos.csv` (`video_offset_s`: MIDI time = clip time + offset, empty
+  where not measured) and `fingering_human.csv.gz` (hand-labelled: P04 Clementi Op.36
+  No.1 r1, P06 Schubert Op.90 No.4 r1, P07 Mozart K.545 r1).
+* Fingering: one row per MIDI note (onset, offset, pitch, velocity, hand, finger, tier,
+  ambiguity, candidates, confidence). Tiers: A geometric, B press-depth refined, C BiLSTM
+  fill. Labels = tiers A+B; tier C and the human labels are reported separately. What
+  L / R and the finger numbers mean is not written down: `sky_audit` tests it on the data.
+
+**Top view per session** (one or two frames per player, checked by eye 2026-11-18 and
+again 2026-12-09 at full resolution):
+
+| session | players | clips | top.mp4 | usable |
+|---|---|---|---|---|
+| 220819 | P01, P02, P08, P09 | 186 | normal view: player below, A0 at the left | yes |
+| 221112 | P10-P13, P15-P17, P19 | 261 | a portrait fisheye camera on the music stand facing the player and the room (pillar-boxed 1920x1080) | **no** |
+| 240523 | P08 (free pieces) | 9 | normal view, warm light, narrower keyboard | yes |
+| 240828 | P03-P07 | 558 | turned 180 deg like R3: player above, A0 at the RIGHT (the lone black key A#0 is at the image's right end) | yes, `orientation: rot180` |
+
+* All 88 keys are inside the frame in every usable session; the keyboard spans about
+  1660 px (220819), 1430 px (240523) and 1510 px (240828) of the 1920.
+* **The camera / keyboard is not identical for all players of 220819**: the white-key
+  front edge sits ~10-25 px higher or lower from player to player, and the strip behind
+  the black keys is visible for P02 but covered for P01. 240828 looks the same for all
+  five players (within a few px). So corners are exported per session AND per player.
+* The automatic face mosaic sometimes lands on the keys (seen in 220819 P01, P09 and
+  240523 P08, where a third of the keyboard is hidden). Such clips are found with a rule
+  fixed before any scoring (phase D) and left out.
+* fps: 567 clips at 59.94, 261 at 29.97, 186 at 30.0 (survey of 2026-11-18); the groups
+  look like 240523+240828 / 221112 / 220819 -- checked per clip by `sky_audit`.
+* Video covers the MIDI: video length minus last note end, median 0.86 s (min -0.03 s).
+
+## 2. Plan (gates = stop and decide with the user)
+
+| phase | what | where | gate |
+|---|---|---|---|
+| A | audit: version / quantisation, counts, minutes per player, fps / codec, MIDI facts, fingering vs MIDI, L/R and finger meaning, tiers, sync file | server, CPU | **1**: facts + the split (by player; P04/P06/P07's human-labelled pieces in test) |
+| B | `data.format: skypiano` loader, `configs/sky.yaml`, fingering -> hand labels, landmark layout, per-recording native fps in the hand code, tests | PC | commit / pull |
+| C | corners: export one median picture per session x player, **automatic corner detection**, check / fix by hand in `scripts/corner_tool.html`, `corners.py refine`, per-octave check | server + PC | **2** |
+| D | strip cache (cv2), alignment, MediaPipe landmarks, mosaic rule, tag convention vs mocap, sync | server | **3** |
+| E | `scripts/sky_all.sh` runner + `scripts/preflight_sky.sh`, dry run on the PC | PC | **4**: job list + time |
+| F | results, reports, cross-links | PC | |
+
+Corners (phase C): SKY has no corners, so a detector proposes them and the user only
+corrects. It is a geometric model of the 88-key keyboard, not a trained network: it finds
+the black keys in the session picture (dark blobs inside the bright white-key band), puts
+them in order with the 2-3 pattern, fits the strip homography to their back and front
+ends, and polishes with the black-key / white-key-gap fit of `corners.py refine` (no
+labels). The tool then shows, per picture, the detector's first guess (dashed), its
+refined corners (the start, solid) and how sure it is (black keys found, fit error), so
+the pictures that need a human look come first.
+
+Hand code with mixed fps: `hands.project_skeleton` maps label frame k to native frame
+`round(k * native_fps / fps)` with ONE `hands.native_fps` per config (60 for PianoVAM).
+SKY needs the fps of each video (59.94 vs 60 alone drifts ~60 ms per minute): phase B.
+
+## 3. Runbook (GPU server)
+
+```bash
+# 0. code + environment (every new SSH login: the activate line)
+cd ~/tivit_vam_v2_repo/vision_transcription && git fetch && git checkout KeyWise-SKY && git pull
+source .venv/bin/activate
+python -m pytest tests/test_sky_audit.py -q             # 3 passed
+
+# A. audit (read-only, CPU, a few minutes; nothing in the dataset is changed)
+R=/raid_storage/data_achatzigiannis/Sky_piano
+mkdir -p results/sky_audit
+python -m pianovam_vision.sky_audit --root $R --out results/sky_audit --workers 8 \
+    > results/sky_audit/audit.txt 2>&1; cat results/sky_audit/audit.txt
+```
+
+## 4. Results
+
+(after the runs)
