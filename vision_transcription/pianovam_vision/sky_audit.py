@@ -19,8 +19,10 @@ per question; ``<out>/clips.csv`` gets one row per clip.
              played timing gives ~0.1-0.3, a quantised file 1.0.
 4. fingering rows vs MIDI notes; tiers per pianist; what L / R and the finger numbers
              mean (left hand lower? in a chord of one hand, does the higher key get the
-             higher finger number?)
-5. sync      ``metadata/videos.csv`` ``video_offset_s`` per session, if present
+             higher finger number?); the automatic labels vs ``fingering_human`` (v0.3.16+)
+5. sync      ``metadata/videos.csv`` ``video_offset_s`` (MIDI time shown by the clip's first
+             frame, v0.3.16+): per session, and the MIDI in CLIP time (clip time = MIDI time
+             - offset): notes before the video starts / after it ends
 
 Nothing is written outside ``--out``; no file of the dataset is changed.
 """
@@ -273,6 +275,51 @@ def fingering_stats(path: Path, notes: Optional[np.ndarray]) -> Tuple[Dict[str, 
     return out, ex
 
 
+def human_vs_auto(human: Path, auto: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Agreement of the automatic labels with the hand-labelled ones, per automatic tier.
+
+    The card: the human file has "the same notes in the same order as fingering.csv";
+    rows are paired by ``note_idx`` when both files have it, else by order (and must
+    then be as many). A human row without hand L/R and finger 1-5 counts as unlabelled.
+    """
+    hh, hr = read_table(human)
+    ah, ar = read_table(auto)
+    hc, ac = fingering_columns(hh), fingering_columns(ah)
+    hi, ai = _col(hh, ["note_idx"]), _col(ah, ["note_idx"])
+    if hi is not None and ai is not None:
+        amap = {r[ai]: r for r in ar}
+        pairs = [(r, amap.get(r[hi])) for r in hr]
+    elif len(hr) == len(ar):
+        pairs = list(zip(hr, ar))
+    else:
+        raise ValueError(f"human {len(hr)} rows vs automatic {len(ar)}, no note_idx to pair them")
+    cnt: Counter = Counter()
+    for h, a in pairs:
+        if a is None:
+            cnt["no automatic row"] += 1
+            continue
+        if hc["pitch"] is not None and ac["pitch"] is not None and \
+                int(float(h[hc["pitch"]])) != int(float(a[ac["pitch"]])):
+            cnt["pitch differs"] += 1
+        h_hand, h_f = norm_hand(h[hc["hand"]]), norm_finger(h[hc["finger"]])
+        if h_hand not in ("L", "R") or h_f is None:
+            cnt["human unlabelled"] += 1
+            continue
+        a_hand, a_f = norm_hand(a[ac["hand"]]), norm_finger(a[ac["finger"]])
+        tier = a[ac["tier"]].strip() if ac["tier"] is not None else "?"
+        g = "A+B" if tier in ("A", "B") else tier
+        cnt[(g, "n")] += 1
+        cnt[(g, "hand")] += a_hand == h_hand
+        cnt[(g, "hand+finger")] += a_hand == h_hand and a_f == h_f
+    n = sum(v for k, v in cnt.items() if isinstance(k, tuple) and k[1] == "n")
+    hand = sum(v for k, v in cnt.items() if isinstance(k, tuple) and k[1] == "hand")
+    hf = sum(v for k, v in cnt.items() if isinstance(k, tuple) and k[1] == "hand+finger")
+    return ({"human_rows": len(hr), "human_labelled": n,
+             "human_hand_agree": round(hand / n, 4) if n else float("nan"),
+             "human_hf_agree": round(hf / n, 4) if n else float("nan")},
+            {"cmp": cnt, "header": hh})
+
+
 # ----------------------------------------------------------------------------- one clip
 def audit_clip(job: Tuple[str, str, Optional[str]]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     d, rel, ffprobe = Path(job[0]), job[1], job[2]
@@ -280,9 +327,10 @@ def audit_clip(job: Tuple[str, str, Optional[str]]) -> Tuple[Dict[str, Any], Dic
     for v in VIDEOS:
         row["has_" + v[:-4]] = int((d / v).exists())
     for f in ("midi.mid", "audio.wav", "hand.csv", "hand_suspect_mask.csv", "body.csv"):
-        row["has_" + f.split(".")[0]] = int((d / f).exists())
+        row["has_" + f.split(".")[0]] = int((d / f).exists() or (d / (f + ".gz")).exists())
     if row["has_top"]:
         row.update(probe_video(d / "top.mp4", ffprobe))
+        row["top_mb"] = round((d / "top.mp4").stat().st_size / 1e6, 2)
     notes, extras = None, {}
     if row["has_midi"]:
         try:
@@ -292,16 +340,25 @@ def audit_clip(job: Tuple[str, str, Optional[str]]) -> Tuple[Dict[str, Any], Dic
             row["midi_error"] = repr(e)[:160]
     if row.get("video_s") not in (None, -1) and "midi_end" in row:
         row["video_minus_midi"] = round(float(row["video_s"]) - float(row["midi_end"]), 3)
+    paths = {}
     for kind, stem in FINGERING.items():
         p = next((d / f"{stem}{e}" for e in (".csv", ".csv.gz") if (d / f"{stem}{e}").exists()), None)
         row[f"has_{kind}"] = int(p is not None)
-        if p is not None and kind in ("auto", "human"):
-            try:
-                f_out, ex = fingering_stats(p, notes)
-                row.update({(k if kind == "auto" else f"human_{k}"): v for k, v in f_out.items()})
-                extras[kind] = ex
-            except Exception as e:
-                row[f"{kind}_error"] = repr(e)[:160]
+        paths[kind] = p
+    if paths["auto"] is not None:
+        try:
+            f_out, ex = fingering_stats(paths["auto"], notes)
+            row.update(f_out)
+            extras["auto"] = ex
+        except Exception as e:
+            row["auto_error"] = repr(e)[:160]
+    if paths["human"] is not None and paths["auto"] is not None:
+        try:
+            h_out, h_ex = human_vs_auto(paths["human"], paths["auto"])
+            row.update(h_out)
+            extras["human"] = h_ex
+        except Exception as e:
+            row["human_error"] = repr(e)[:160]
     return row, extras
 
 
@@ -353,6 +410,35 @@ def load_performances(root: Path) -> Tuple[Dict[str, Dict[str, str]], List[str]]
     return ({_key(r[pc]): r for r in rows} if pc else {}), cols
 
 
+def load_videos(root: Path) -> Tuple[Dict[str, Dict[str, Tuple[Optional[float], str]]], List[str]]:
+    """``metadata/videos.csv`` (v0.3.16+) -> {clip folder: {view: (video_offset_s or None,
+    method)}}; the folder key is the one of ``performances.csv`` (no ``data/``)."""
+    p = root / "metadata" / "videos.csv"
+    if not p.exists():
+        return {}, []
+    with open(p, encoding="utf-8", newline="") as f:
+        rd = csv.DictReader(f)
+        rows, cols = list(rd), rd.fieldnames or []
+    pc = next((c for c in cols if c.lower() == "path"), next((c for c in cols if "path" in c.lower()), None))
+    oc = next((c for c in cols if "offset" in c.lower()), None)
+    vc = next((c for c in cols if c.lower() == "view"), None)
+    mc = next((c for c in cols if c.lower() == "method"), None)
+    out: Dict[str, Dict[str, Tuple[Optional[float], str]]] = defaultdict(dict)
+    for r in rows:
+        k = _key(r.get(pc, "")) if pc else ""
+        folder, name = k.rsplit("/", 1) if k.lower().endswith(".mp4") else (k, "")
+        view = (r.get(vc) or "").strip() if vc else ""
+        view = view or (name[:-4] if name else "?")
+        raw = (r.get(oc) or "").strip() if oc else ""
+        try:
+            off = float(raw) if raw else None
+        except ValueError:
+            off = None
+        out[folder][view] = (off if off is None or np.isfinite(off) else None,
+                             (r.get(mc) or "").strip() if mc else "")
+    return dict(out), cols
+
+
 # ----------------------------------------------------------------------------- report
 def _med(v: Iterable[Any]) -> float:
     a = np.asarray([x for x in v if x is not None and np.isfinite(x)], dtype=float)
@@ -390,7 +476,9 @@ def section_release(root: Path) -> None:
 
 
 def report(root: Path, rows: List[Dict], extras: List[Dict], takes: List[Dict],
-           perf: Dict[str, Dict[str, str]], perf_cols: List[str], exclude: Sequence[str]) -> None:
+           perf: Dict[str, Dict[str, str]], perf_cols: List[str], exclude: Sequence[str],
+           videos: Optional[Dict[str, Dict[str, Tuple[Optional[float], str]]]] = None,
+           video_cols: Sequence[str] = ()) -> None:
     print(f"\n=== 1. clips ({len(rows)} performance folders, {len(takes)} takes with MIDI) ===")
     print("performances.csv columns:", ", ".join(perf_cols) or "file missing")
     scol = next((c for c in perf_cols if c.lower() == "session"), None)
@@ -405,6 +493,12 @@ def report(root: Path, rows: List[Dict], extras: List[Dict], takes: List[Dict],
         r["piece"] = m.get("piece_id") or (parts[2] if len(parts) > 3 else "")
         r["session"] = session_key(m[scol]) if scol and m.get(scol) else "?"
         no_meta += not m
+        off = (videos or {}).get(r["clip"], {}).get("top", (None, ""))
+        r["video_offset_s"], r["offset_method"] = off
+        if off[0] is not None and "midi_end" in r:
+            r["first_on_clip"] = round(float(r["first_on"]) - off[0], 3)
+            if r.get("video_s") not in (None, -1):
+                r["video_minus_midi_clip"] = round(float(r["video_s"]) - (float(r["midi_end"]) - off[0]), 3)
         r["usable"] = int(r["session"] not in exclude and bool(r["has_top"]) and bool(r["has_midi"]))
     if no_meta:
         print(f"!! {no_meta} clip folders have no row in performances.csv (session '?')")
@@ -444,6 +538,10 @@ def report(root: Path, rows: List[Dict], extras: List[Dict], takes: List[Dict],
     errs = [r["clip"] for r in rows if r.get("video_error")]
     if errs:
         print(f"!! {len(errs)} top.mp4 could not be opened, e.g. {errs[:3]}")
+    print("top.mp4 size: Mbit/s per session (min/med/max):", "; ".join(
+        f"{s} " + _q([r["top_mb"] * 8 / float(r["video_s"]) for r in by_s[s]
+                      if r.get("top_mb") and float(r.get("video_s", 0) or 0) > 0])
+        for s in sorted(by_s) if any(r.get("top_mb") for r in by_s[s])))
     print("usable minutes of top video per pianist (by task):")
     mins = defaultdict(Counter)
     for r in rows:
@@ -540,27 +638,45 @@ def report(root: Path, rows: List[Dict], extras: List[Dict], takes: List[Dict],
                     print(f"  {hand} tiers {'A+B' if ab == 'AB' else 'mixed/C'}: same {s_}, opposite {o_} "
                           f"({s_ / (s_ + o_):.1%} same)")
     hum = [(r, e["human"]) for r, e in zip(rows, extras) if "human" in e]
-    print(f"human fingering files: {len(hum)}" + (" -> " + ", ".join(r["clip"] for r, _ in hum) if hum else ""))
+    herr = [r["clip"] for r in rows if r.get("human_error")]
+    print(f"human fingering files: {len(hum)}" + (" -> " + ", ".join(r["clip"] for r, _ in hum) if hum else "")
+          + (f"; FAILED to read {herr}: {[r['human_error'] for r in rows if r.get('human_error')]}" if herr else ""))
+    if hum:
+        print("  human columns:", ", ".join(hum[0][1]["header"]))
+        for r, e in hum:
+            print(f"  {r['clip']}: {r['human_labelled']} of {r['human_rows']} notes labelled; automatic "
+                  f"labels agree: hand {r['human_hand_agree']:.1%}, hand+finger {r['human_hf_agree']:.1%}")
+        tot = sum((e["cmp"] for _, e in hum), Counter())
+        for g in sorted({k[0] for k in tot if isinstance(k, tuple)}):
+            n = tot[(g, "n")]
+            print(f"  automatic tier {g:4}: {n:5d} notes, hand {tot[(g, 'hand')] / n:.1%}, "
+                  f"hand+finger {tot[(g, 'hand+finger')] / n:.1%}")
+        other = {k: v for k, v in tot.items() if not isinstance(k, tuple)}
+        if other:
+            print("  ", other)
 
     print("\n=== 5. sync ===")
-    vp = root / "metadata" / "videos.csv"
-    if not vp.exists():
+    if not videos:
         print("metadata/videos.csv missing (it arrives with v0.3.16): no video_offset_s in this copy")
-    else:
-        with open(vp, encoding="utf-8", newline="") as f:
-            rd = csv.DictReader(f)
-            vr = list(rd)
-        print("videos.csv columns:", ", ".join(rd.fieldnames or []), f"({len(vr)} rows)")
-        oc = next((c for c in (rd.fieldnames or []) if "offset" in c.lower()), None)
-        if oc:
-            per = defaultdict(list)
-            for v in vr:
-                k = _key(v.get("path") or v.get("clip") or "")
-                m = perf.get(k.rsplit("/", 1)[0]) or perf.get(k) or {}
-                per[session_key(m.get(scol, "?")) if scol else "?"].append(v.get(oc, ""))
-            for s in sorted(per):
-                vals = [float(x) for x in per[s] if x not in ("", None)]
-                print(f"  {s:8} rows {len(per[s]):5d}, measured {len(vals):5d}, offset s min/med/max {_q(vals, '{:.3f}')}")
+        return
+    views = Counter(v for d in videos.values() for v in d)
+    print("videos.csv columns:", ", ".join(video_cols), "| views:", dict(views))
+    print(f"{'session':8} {'top clips':>9} {'offset':>6} {'offset s (min/med/max)':26} methods; "
+          "in CLIP time: first note s (min/med/max), notes before 0, video - last note end s "
+          "(min/med/max), notes after the end")
+    for s in sorted(by_s):
+        rs = [r for r in by_s[s] if r["has_top"]]
+        if not rs:
+            continue
+        have = [r for r in rs if r.get("video_offset_s") is not None]
+        meth = Counter(r.get("offset_method") or "-" for r in rs)
+        print(f"{s:8} {len(rs):9d} {len(have):6d} {_q([r['video_offset_s'] for r in have], '{:.3f}'):26} "
+              f"{dict(meth)}; {_q([r.get('first_on_clip') for r in have])}, "
+              f"{sum(1 for r in have if r.get('first_on_clip', 0) < 0)}, "
+              f"{_q([r.get('video_minus_midi_clip') for r in have])}, "
+              f"{sum(1 for r in have if r.get('video_minus_midi_clip', 0) < 0)}")
+    no_off = [r["clip"] for r in rows if r["usable"] and r.get("video_offset_s") is None]
+    print(f"usable clips WITHOUT video_offset_s: {len(no_off)}" + (f", e.g. {no_off[:4]}" if no_off else ""))
 
 
 def write_csv(path: Path, rows: List[Dict]) -> None:
@@ -601,7 +717,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     else:
         res, tres = [audit_clip(j) for j in jobs], [audit_take(j) for j in tjobs]
     rows, extras = [r for r, _ in res], [e for _, e in res]
-    report(root, rows, extras, [t for t, _ in tres], perf, cols, [session_key(s) for s in a.exclude_sessions])
+    videos, vcols = load_videos(root)
+    report(root, rows, extras, [t for t, _ in tres], perf, cols, [session_key(s) for s in a.exclude_sessions],
+           videos, vcols)
     write_csv(out / "clips.csv", rows)
     if tres:
         write_csv(out / "takes.csv", [t for t, _ in tres])

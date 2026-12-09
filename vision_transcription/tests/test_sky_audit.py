@@ -128,6 +128,60 @@ def test_audit_end_to_end(sky, tmp_path, capsys):
     assert "metadata/videos.csv missing" in text
 
 
+def test_audit_v0316_offsets_and_human_labels(sky, tmp_path, capsys):
+    import gzip
+
+    played = sky / "data/P01/technique1/scale_c/r1"
+    with gzip.open(played / "fingering_human.csv.gz", "wt", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["note_idx", "hand", "finger"])
+        for i, (t, p, h, fi, ti) in enumerate(NOTES):
+            w.writerow([i, h, 2 if i == 1 else fi])          # one finger differs (a tier-A note)
+    with open(sky / "metadata/videos.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["path", "view", "video_offset_s", "method"])
+        w.writerow(["data/P01/technique1/scale_c/r1/top.mp4", "top", "0.2", "audio"])
+        w.writerow(["data/P03/graded/clementi/r1/top.mp4", "top", "", ""])   # not measured
+    out = tmp_path / "out16"
+    A.main(["--root", str(sky), "--out", str(out), "--workers", "1", "--no_ffprobe"])
+    text = capsys.readouterr().out
+    rows = {r["clip"]: r for r in csv.DictReader(open(out / "clips.csv", newline=""))}
+    r = rows["P01/technique1/scale_c/r1"]
+    # clip time = MIDI time - offset: first note 0.5 -> 0.3 s, last note end 2.6 -> 2.4 s
+    assert float(r["video_offset_s"]) == 0.2 and abs(float(r["first_on_clip"]) - 0.3) < 1e-6
+    assert abs(float(r["video_minus_midi_clip"]) - (3.0 - 2.4)) < 0.05
+    assert "usable clips WITHOUT video_offset_s: 2" in text
+    # automatic vs human: 8 notes, every hand right, one finger wrong (tier A+B: 6 of 7)
+    assert float(r["human_hand_agree"]) == 1.0 and abs(float(r["human_hf_agree"]) - 7 / 8) < 1e-6
+    assert "hand 100.0%, hand+finger 85.7%" in text
+    assert float(r["top_mb"]) > 0
+
+
+def test_release_download_dry_run_and_guard(sky, tmp_path, monkeypatch, capsys):
+    from pianovam_vision import sky_release as SR
+
+    sha = "0af1c2bf6d3e" + "0" * 28
+    remote = {"data/P01/x/r1/top.mp4": ("h1", 2_000_000_000, True),
+              "data/P01/x/r1/audio.wav": ("h2", 5_000_000_000, True),
+              "data/P01/x/r1/hand.csv.gz": ("h3", 100_000_000, True),
+              "data/P01/x/r1/fingering.csv.gz": ("h4", 10_000, False),
+              "data/P01/takes/240828_t1/midi.mid": ("h5", 5_000, False),
+              "metadata/videos.csv": ("h6", 5_000, False)}
+    monkeypatch.setattr(SR, "_remote", lambda repo, rev: (remote, sha, ["v0.3.16"]))
+    assert SR.download(tmp_path / "new", "v0.3.16", tmp_path / "o", dry_run=True) == 0
+    text = capsys.readouterr().out
+    assert "4 of 6 files, 2.00 GB" in text               # no audio, no motion capture
+    assert not (tmp_path / "new").exists()               # a dry run writes nothing
+    # a folder that holds another release (the v0.3.5 copy) is refused
+    m = sky / SR.META_DIR / "metadata" / "performances.csv.metadata"
+    m.parent.mkdir(parents=True, exist_ok=True)
+    m.write_text("\n".join(["043fbd896a95" + "1" * 28, "etag", "1700000000", ""]))
+    with pytest.raises(SystemExit, match="another release"):
+        SR.download(sky, "v0.3.16", tmp_path / "o", dry_run=True)
+    assert SR.matches("data/P08/takes/240523_t02/top.mp4", SR.KEYWISE_FILES)
+    assert not SR.matches("data/P08/takes/240523_t02/left.mp4", SR.KEYWISE_FILES)
+
+
 def test_release_diff(sky, tmp_path, capsys):
     from pianovam_vision import sky_release as SR
 

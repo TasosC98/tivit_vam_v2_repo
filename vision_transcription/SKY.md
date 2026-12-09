@@ -96,6 +96,34 @@ again 2026-12-09 at full resolution):
   P03 85 %, P04 89 %, P05 90 %, P06 90 %, P07 93 %, P08 87 %, P09 76 % (221112: 4-75 %).
 * No `video_offset_s` in this copy (arrives with v0.3.16).
 
+### v0.3.5 -> v0.3.16 (`sky_release compare`, 2026-12-10)
+
+v0.3.16 = commit `0af1c2bf6d3e` (43.3 GB, 17,443 files). Changed: **every top.mp4** of
+220819 / 240523 / 240828 (the card now says top.mp4 is "not masked", no face in view:
+the mosaic on the keys should be gone); the 261 top.mp4 of 221112 are removed; the MIDI of
+the 2024 sessions (played timing; 701 files with the takes; 220819 / 221112 unchanged);
+every CSV under `data/` is now `.csv.gz`; new `fingering_human.csv.gz` (3 performances)
+and `metadata/videos.csv` (`path, view, video_offset_s, method`: the MIDI time shown by
+the clip's first frame, measured from the clip's audio against `audio.wav`; empty where
+no measurement held); 5 metadata files changed; side videos, audio and mocap also changed.
+Fetched: only `sky_release.KEYWISE_FILES` (card, metadata, top.mp4, MIDI, fingering;
+~4.2 GB) into `/raid_storage/data_achatzigiannis/Sky_piano_v0316`, checked file by file
+against the release. The v0.3.5 copy stays as it is and is not used for any score.
+
+### Decisions (user, 2026-12-10, before any SKY result)
+
+* Data: v0.3.16 (`Sky_piano_v0316`).
+* Split by player (no player in two parts): **test P04, P06, P07** (240828, ~85 min, with
+  the 3 human-labelled pieces); **valid P03** (240828, ~30 min: same camera as test, other
+  player); **train P01, P02, P05, P08, P09** (P05 of 240828, 220819, and P08's 240523 free
+  pieces; ~80 min). 221112 is not used (no keyboard view; no top.mp4 in v0.3.16).
+* Hand labels: tiers A+B; tier C reported separately; the human labels separately.
+* Corner-jitter level: chosen on the valid player P03 (best hand + finger, zero-shot) and
+  all levels reported on test. This replaces "the test also picks the corner-jitter level"
+  of the pre-registered criterion, so that no choice is made on test; the rest stays:
+  zero-shot hand >= 98 % AND hand + finger at least 5 points above At Your Fingertips
+  (test, tiers A+B).
+
 ## 2. Plan (gates = stop and decide with the user)
 
 | phase | what | where | gate |
@@ -142,6 +170,19 @@ export HF_HOME=/raid_storage/data_achatzigiannis/.hf_cache
 mkdir -p results/sky_release
 python -m pianovam_vision.sky_release compare --root $R --revision v0.3.16 --out results/sky_release \
     > results/sky_release/compare.txt 2>&1; cat results/sky_release/compare.txt
+
+# A3. fetch what KeyWise needs of v0.3.16 into a NEW folder (~4.2 GB), checked against the
+#     release file by file; refuses a folder that holds another release. Dry run first.
+R16=/raid_storage/data_achatzigiannis/Sky_piano_v0316
+python -m pianovam_vision.sky_release download --root $R16 --revision v0.3.16 --out results/sky_release_v0316 --dry_run
+nohup python -m pianovam_vision.sky_release download --root $R16 --revision v0.3.16 \
+    --out results/sky_release_v0316 > logs/sky_download.log 2>&1 &
+tail -f logs/sky_download.log                           # until "VERDICT: ... download complete"
+
+# A4. the audit again, on v0.3.16 (quantisation gone? offsets, human labels, bitrate)
+mkdir -p results/sky_audit_v0316
+python -m pianovam_vision.sky_audit --root $R16 --out results/sky_audit_v0316 --workers 8 \
+    > results/sky_audit_v0316/audit.txt 2>&1; cat results/sky_audit_v0316/audit.txt
 ```
 
 ## 4. Results
