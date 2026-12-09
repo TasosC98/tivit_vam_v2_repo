@@ -48,7 +48,7 @@ again 2026-12-09 at full resolution):
 |---|---|---|---|---|
 | 220819 | P01, P02, P08, P09 | 186 | normal view: player below, A0 at the left | yes |
 | 221112 | P10-P13, P15-P17, P19 | 261 | a portrait fisheye camera on the music stand facing the player and the room (pillar-boxed 1920x1080) | **no** |
-| 240523 | P08 (free pieces) | 9 | normal view, warm light, narrower keyboard | yes |
+| 240523 | P08 (free pieces) | 10 (whole takes, 9 with top video) | normal view, warm light, narrower keyboard | yes |
 | 240828 | P03-P07 | 558 | turned 180 deg like R3: player above, A0 at the RIGHT (the lone black key A#0 is at the image's right end) | yes, `orientation: rot180` |
 
 * All 88 keys are inside the frame in every usable session; the keyboard spans about
@@ -63,6 +63,38 @@ again 2026-12-09 at full resolution):
 * fps: 567 clips at 59.94, 261 at 29.97, 186 at 30.0 (survey of 2026-11-18); the groups
   look like 240523+240828 / 221112 / 220819 -- checked per clip by `sky_audit`.
 * Video covers the MIDI: video length minus last note end, median 0.86 s (min -0.03 s).
+
+### Audit of the v0.3.5 copy (`sky_audit`, 2026-12-10)
+
+* Copy = card "version 0.3.5", one download commit (`043fbd896a95`, 11,247 files); no
+  `metadata/videos.csv`, no human fingering.
+* 1,111 performances: 1,101 clip folders + the 10 free pieces of 240523 (P08), which are
+  stored as whole takes (`data/P08/takes/240523_*`; the first audit missed them, fixed).
+* top.mp4: all 1920x1080 H.264 (avc1, High), constant frame rate: 220819 30.0 fps,
+  221112 29.97, 240828 59.94. Every video covers its MIDI (video end - last note end:
+  min -0.03, median ~1.0, max 4.8 s). Not HEVC, so no decord memory problem; the cache
+  still uses the OpenCV reader (`data.cache_reader: cv2`).
+* Usable top video (220819 + 240828; 240523 to add): 178.7 min. Per player:
+  P01 1.9 min (24 clips, technique2 only), P02 10.7, P08 2.7, P09 8.2 (220819: 23.5 min,
+  technique clips only; 28 of its 214 clips have no top video); P03 30.0, P04 28.4,
+  P05 40.1, P06 24.4, P07 32.2 (240828: 155 min, incl. the 39 graded pieces).
+* **MIDI of 240828 and 240523 IS QUANTISED** (performances and takes): R125 median 1.00,
+  554 of 559 clips > 0.9, every onset on one 125 ms grid; 98 % of the notes share their
+  onset with another note (played sessions: 15 %). Note-offs are not on the grid. The
+  fingering rows carry the same onsets (0 ms from the MIDI), so they are quantised too.
+  220819 / 221112 are played timing (R125 ~0.12). -> no onset can be scored on 240828
+  with this copy (error up to 62.5 ms): v0.3.16 needed.
+* MIDI facts: one track, 220 ticks/beat at 120 bpm (1 tick = 2.27 ms); pitch 21-108;
+  velocity 1-118; CC64 sustain, CC67 soft, CC66 sostenuto (16 events) -> pedals ignored
+  as for R3; 75-87 % of note-offs fall while the sustain pedal is down, so note-off = key
+  release (like PianoVAM's `key_offset`); 280 re-strikes in ~112,000 notes.
+* Fingering: exactly one row per MIDI note in all 1,101 files (both directions 100 %).
+  `hand` L = left hand (median pitch 52 vs 70; left lower in 1,035 of 1,053 clips with
+  both hands). `finger` 1 = thumb ... 5 = little finger: in one-hand chords (tiers A+B)
+  the higher key has the higher number in the right hand 18,663 times vs 9, the lower
+  number in the left hand 17,910 vs 6. Tiers A+B per usable player: P01 84 %, P02 73 %,
+  P03 85 %, P04 89 %, P05 90 %, P06 90 %, P07 93 %, P08 87 %, P09 76 % (221112: 4-75 %).
+* No `video_offset_s` in this copy (arrives with v0.3.16).
 
 ## 2. Plan (gates = stop and decide with the user)
 
@@ -101,6 +133,15 @@ R=/raid_storage/data_achatzigiannis/Sky_piano
 mkdir -p results/sky_audit
 python -m pianovam_vision.sky_audit --root $R --out results/sky_audit --workers 8 \
     > results/sky_audit/audit.txt 2>&1; cat results/sky_audit/audit.txt
+
+# A2. what differs between our copy and a newer release: Hugging Face's file list with
+#     hashes vs the hashes our download stored; NO data file is downloaded (only the
+#     public dataset card). The token lives in .hf_cache (WITH the dot), not in the
+#     HF_HOME of ~/.bashrc.
+export HF_HOME=/raid_storage/data_achatzigiannis/.hf_cache
+mkdir -p results/sky_release
+python -m pianovam_vision.sky_release compare --root $R --revision v0.3.16 --out results/sky_release \
+    > results/sky_release/compare.txt 2>&1; cat results/sky_release/compare.txt
 ```
 
 ## 4. Results

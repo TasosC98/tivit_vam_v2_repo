@@ -317,15 +317,21 @@ def audit_take(job: Tuple[str, str, Optional[str]]) -> Tuple[Dict[str, Any], Dic
 
 
 # ----------------------------------------------------------------------------- discovery
-def find_dirs(root: Path) -> Tuple[List[Path], List[Path]]:
-    """(performance clip folders, take folders) under ``root/data``."""
+def find_dirs(root: Path, perf_paths: Iterable[str] = ()) -> Tuple[List[Path], List[Path]]:
+    """(performance clip folders, take folders) under ``root/data``.
+
+    A performance is a folder outside ``takes/`` with a MIDI or video file, or ANY folder
+    that ``performances.csv`` names (the 2024-05-23 free pieces are whole takes:
+    ``data/P08/takes/240523_...``); the other take folders with a MIDI are takes.
+    """
     data = root / "data"
     clips, takes = set(), set()
     for name in ("midi.mid",) + VIDEOS:
         for p in data.rglob(name):
             parts = p.parent.relative_to(data).parts
             (takes if "takes" in parts else clips).add(p.parent)
-    takes = {t for t in takes if (t / "midi.mid").exists()}
+    clips |= {data / k for k in perf_paths if (data / k).is_dir()}
+    takes = {t for t in takes - clips if (t / "midi.mid").exists()}
     return sorted(clips), sorted(takes)
 
 
@@ -391,16 +397,20 @@ def report(root: Path, rows: List[Dict], extras: List[Dict], takes: List[Dict],
     pcol = next((c for c in perf_cols if c.lower() in ("participant_id", "participant")), None)
     no_meta = 0
     for r in rows:
-        m = perf.get(r["clip"])
+        m = perf.get(r["clip"]) or {}
         parts = r["clip"].split("/")
-        r["pianist"] = (m or {}).get(pcol) if m and pcol else parts[0]
-        r["task"] = parts[1] if len(parts) > 1 else "?"
-        r["piece"] = parts[2] if len(parts) > 3 else ""
-        r["session"] = session_key(m[scol]) if m and scol and m.get(scol) else "?"
-        no_meta += m is None
+        pid = m.get(pcol, "") if pcol else ""
+        r["pianist"] = f"P{int(pid):02d}" if pid.strip().isdigit() else parts[0]
+        r["task"] = m.get("task") or (parts[1] if len(parts) > 1 else "?")
+        r["piece"] = m.get("piece_id") or (parts[2] if len(parts) > 3 else "")
+        r["session"] = session_key(m[scol]) if scol and m.get(scol) else "?"
+        no_meta += not m
         r["usable"] = int(r["session"] not in exclude and bool(r["has_top"]) and bool(r["has_midi"]))
     if no_meta:
         print(f"!! {no_meta} clip folders have no row in performances.csv (session '?')")
+    lost = sorted(set(perf) - {r["clip"] for r in rows})
+    if lost:
+        print(f"!! {len(lost)} performances.csv rows have no folder on disk, e.g. {lost[:3]}")
     by_s = defaultdict(list)
     for r in rows:
         by_s[r["session"]].append(r)
@@ -577,7 +587,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     ffprobe = None if a.no_ffprobe else shutil.which("ffprobe")
     section_release(root)
     print("video headers read with:", ffprobe or "OpenCV")
-    clips, takes = find_dirs(root)
+    perf, cols = load_performances(root)
+    clips, takes = find_dirs(root, perf)
     if a.limit:
         clips = clips[:a.limit]
     data = root / "data"
@@ -590,7 +601,6 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     else:
         res, tres = [audit_clip(j) for j in jobs], [audit_take(j) for j in tjobs]
     rows, extras = [r for r, _ in res], [e for _, e in res]
-    perf, cols = load_performances(root)
     report(root, rows, extras, [t for t, _ in tres], perf, cols, [session_key(s) for s in a.exclude_sessions])
     write_csv(out / "clips.csv", rows)
     if tres:

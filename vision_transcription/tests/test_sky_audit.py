@@ -47,7 +47,8 @@ def sky(tmp_path):
     played = root / "data/P01/technique1/scale_c/r1"
     quant = root / "data/P03/graded/clementi/r1"
     take = root / "data/P03/takes/240828_t01"
-    for d in (played, quant, take, root / "metadata"):
+    free = root / "data/P08/takes/240523_t02"            # a performance stored as a whole take
+    for d in (played, quant, take, free, root / "metadata"):
         d.mkdir(parents=True)
     _midi(played / "midi.mid", [n[0] for n in NOTES], [n[1] for n in NOTES])
     with open(played / "fingering.csv", "w", newline="") as f:
@@ -61,11 +62,14 @@ def sky(tmp_path):
     _midi(quant / "midi.mid", grid, 60 + rng.integers(-12, 12, 20), pedal=False)
     _video(quant / "top.mp4", seconds=6.0, fps=59.94)
     _midi(take / "midi.mid", grid, np.full(20, 60), pedal=False)
+    _midi(free / "midi.mid", grid, np.full(20, 62), pedal=False)
+    _video(free / "top.mp4", seconds=6.0, fps=59.94)
     with open(root / "metadata/performances.csv", "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["path", "participant_id", "task", "session"])
-        w.writerow(["data/P01/technique1/scale_c/r1", "P01", "technique1", "220819"])
-        w.writerow(["data/P03/graded/clementi/r1", "P03", "graded", "240828"])
+        w.writerow(["path", "participant_id", "task", "piece_id", "session"])
+        w.writerow(["data/P01/technique1/scale_c/r1", "1", "technique1", "scale_c", "220819"])
+        w.writerow(["data/P03/graded/clementi/r1", "3", "graded", "clementi", "240828"])
+        w.writerow(["data/P08/takes/240523_t02", "8", "free", "chopin", "240523"])
     return root
 
 
@@ -100,7 +104,7 @@ def test_audit_end_to_end(sky, tmp_path, capsys):
     # quantisation found in the 2024 clip only, whatever the grid phase
     assert float(quant["R125_on"]) > 0.99 and float(quant["grid_on"]) == 1.0
     assert float(played["R125_on"]) < 0.9
-    assert "sessions 240828 -> re-download" in text
+    assert "sessions 240523, 240828 -> re-download" in text
     # video header: fps and length; video minus MIDI end
     assert abs(float(quant["fps"]) - 59.94) < 0.01 and abs(float(played["video_s"]) - 3.0) < 0.05
     assert abs(float(played["video_minus_midi"]) - (3.0 - 2.6)) < 0.05
@@ -113,5 +117,43 @@ def test_audit_end_to_end(sky, tmp_path, capsys):
     assert "left hand lower on average in" in text
     # sessions from performances.csv; the take is read
     assert played["session"] == "220819" and quant["session"] == "240828"
-    assert (out / "takes.csv").exists()
+    assert played["pianist"] == "P01"
+    # the performance kept under takes/ is a clip (session, task from the metadata),
+    # the other take stays a take
+    free = rows["P08/takes/240523_t02"]
+    assert (free["session"], free["task"], free["piece"], free["usable"]) == ("240523", "free", "chopin", "1")
+    takes = list(csv.DictReader(open(out / "takes.csv", newline="")))
+    assert [t["take"] for t in takes] == ["P03/takes/240828_t01"]
+    assert "rows have no folder on disk" not in text
     assert "metadata/videos.csv missing" in text
+
+
+def test_release_diff(sky, tmp_path, capsys):
+    from pianovam_vision import sky_release as SR
+
+    meta = sky / SR.META_DIR
+    mid = "data/P01/technique1/scale_c/r1/midi.mid"
+    top = "data/P03/graded/clementi/r1/top.mp4"
+    perf = "metadata/performances.csv"
+    for p, etag in ((top, "aaa"), (mid, "old-blob")):
+        (meta / (p + ".metadata")).parent.mkdir(parents=True, exist_ok=True)
+        (meta / (p + ".metadata")).write_text("\n".join(["043fbd896a95", etag, "1700000000", ""]))
+    remote = {
+        top: ("aaa", 10_000_000, True),                              # same (LFS etag)
+        "data/P08/takes/240523_t02/top.mp4": ("bbb", 2_000_000_000, True),  # no etag: unknown
+        mid: ("0" * 40, 500, False),                                 # small file, new content
+        perf: (SR.git_blob_id(sky / perf), 300, False),              # same (hashed here)
+        "metadata/videos.csv": ("ccc", 100, False),                   # new in the release
+    }
+    status = SR.compare(sky, "v0.3.16", tmp_path / "rel", remote=remote)
+    assert status[top] == "same" and status[perf] == "same"
+    assert status[mid] == "changed" and status["metadata/videos.csv"] == "new"
+    assert status["data/P08/takes/240523_t02/top.mp4"] == "unknown"
+    assert status["data/P03/takes/240828_t01/midi.mid"] == "gone"
+    assert SR.kind_of(mid) == "midi" and SR.kind_of(perf) == "metadata"
+    assert SR.session_of("data/P08/takes/240523_t02/top.mp4", {}) == "240523"
+    assert SR.session_of(mid, {"P01/technique1/scale_c/r1": "220819"}) == "220819"
+    changed = (tmp_path / "rel" / "changed_files.txt").read_text().split()
+    assert changed == ["data/P01/technique1/scale_c/r1/midi.mid", "metadata/videos.csv"]
+    text = capsys.readouterr().out
+    assert "midi" in text and "220819" in text
