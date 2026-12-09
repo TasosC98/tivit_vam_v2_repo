@@ -433,6 +433,9 @@ python -m pianovam_vision.transcribe_hands --config configs/vam_hands.yaml \
   `SKY-Piano/SKY-Piano`, 51.7 GB, gated; top-view video, MIDI, fingering from motion
   capture — the first labels not made from MediaPipe) and **R3** (PPAN's dataset,
   81.4 GB raw on the Internet Archive; silent-piano MIDI, no hand labels).
+  Status 2026-12-09: SKY-Piano downloaded on the server (2026-11-18; 753 of 1,014
+  top-view clips usable), not tested yet = the next hand test. R3 is used for notes only
+  (branch KeyWise-R3, `R3.md`): with no hand or finger labels it cannot score the hand model.
 * Towards a playable score (PhD goal): the two-track MIDI is the hand split a
   notation program needs (one staff per hand). Still to do: rhythm quantisation /
   beat tracking from the performance MIDI, voices within a hand, and MusicXML export
