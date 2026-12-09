@@ -63,7 +63,7 @@ an experiment says so.
 *Outcome on R3 (branch KeyWise-R3, 2026-12, details in `R3.md` section 7):* trained on
 R3, KeyWise beats V2N on both subsets (On@50 88.8 vs 78.8 R3s, 83.1 vs 73.3 R3x, 3 seeds)
 and the per-key design beats the global one on every metric. Zero-shot PianoVAM ↔ R3
-still fails for KeyWise too (On@50 1–3 % and 18 %), but largely because the two
+still fails for KeyWise too (On@50 1–3 % and 2–18 % depending on the run), but largely because the two
 datasets time their MIDI ~100 ms apart; the per-key model also needs exact keyboard
 corners (R3's official boxes put most R3s notes one key off).
 
