@@ -164,7 +164,28 @@ def test_check_data_reports_the_sky_split(tmp_path, monkeypatch, capsys):
                                       f"data.root={root.as_posix()}"])
     check_data.main()
     out = capsys.readouterr().out
-    assert "keyboard corners: NOT SET" in out
+    assert "keyboard corners: set" in out                    # configs/sky_corners.json
     assert "test : players P04; camera set-ups 240828_P04; 1 clips" in out
     assert "'train: video_offset_s not measured': 1" in out
     assert "label shift ms min/median/max +102/+102/+102" in out
+
+
+@pytest.mark.parametrize("name", ["sky_corners_hand.json", "sky_corners.json"])
+def test_sky_corners_files_are_complete_and_oriented(name):
+    from pianovam_vision.metadata import SKY_ORIENTATIONS
+
+    c = load_r3_corners(ROOT / "configs" / name)
+    assert sorted(c) == ["220819_P01", "220819_P02", "220819_P08", "220819_P09", "240523_P08",
+                         "240828_P03", "240828_P04", "240828_P05", "240828_P06", "240828_P07"]
+    for s, q in c.items():
+        a0_back, c8_back, c8_front, a0_front = q
+        rot = SKY_ORIENTATIONS[s.split("_")[0]] == "rot180"
+        assert (a0_back[0] > c8_back[0]) == rot            # A0 at the image's right in 240828
+        assert (a0_front[1] < a0_back[1]) == rot           # key fronts towards the player
+        assert 1300 < abs(c8_back[0] - a0_back[0]) < 1750  # the whole keyboard, 88 keys
+
+
+def test_refined_sky_corners_stay_close_to_the_checked_ones():
+    hand = load_r3_corners(ROOT / "configs/sky_corners_hand.json")
+    ref = load_r3_corners(ROOT / "configs/sky_corners.json")
+    assert max(float(np.abs(ref[s] - hand[s]).max()) for s in hand) < 3.0

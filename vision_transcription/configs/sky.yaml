@@ -17,9 +17,12 @@
 #   * labels on the video's clock: label time = MIDI time - video_offset_s (per clip,
 #     metadata/videos.csv); the 29 clips whose offset was not measured are left out (all
 #     of them train players);
-#   * keyboard corners per camera set-up (session x player): data.sky_corners, set in
-#     phase C (automatic detection, checked by hand, `corners.py refine`). Until then the
-#     corners are NaN and the warp refuses to run (check_data works).
+#   * keyboard corners per camera set-up (session x player): configs/sky_corners.json
+#     (phase C, 2026-12-10: found by `corners.py export` = the automatic detector, checked
+#     by eye in scripts/corner_tool.html (all 10 accepted: configs/sky_corners_hand.json),
+#     lined up by `corners.py refine` (moves <= 1.7 px); every white-key gap of every
+#     set-up within 1.5 px of the model grid, no octave off by more than 0.02 white keys).
+#     No labels were used; train, valid and test set-ups were treated the same way.
 #
 #   1. check the data:   python -m pianovam_vision.check_data --config configs/sky.yaml
 #   2. build the cache:  CONFIGS=configs/sky.yaml GB_PER_CACHE=30 bash scripts/build_caches.sh 4
@@ -48,7 +51,7 @@ data:
     valid: [3]
     test: [4, 6, 7]
   sky_require_offset: true
-  sky_corners: null                        # phase C: configs/sky_corners.json
+  sky_corners: configs/sky_corners.json    # relative to vision_transcription/
   train_splits: [train]
   valid_splits: [valid]
   test_splits: [test]

@@ -260,7 +260,33 @@ python -m pianovam_vision.corners export --config configs/sky.yaml --out ~/sky_c
 #    PC: copy ~/sky_corner_frames, open scripts/corner_tool.html, choose the folder, check /
 #    correct every picture (Enter = done), download sky_corners_hand.json; then
 python -m pianovam_vision.corners refine --frames <the copied folder>     --corners sky_corners_hand.json --out configs/sky_corners.json
+#    DONE 2026-12-10 (GATE 2 passed): detector OK on 10/10 set-ups; the user accepted all 10
+#    in the tool unchanged (configs/sky_corners_hand.json); refine moved them <= 1.7 px
+#    (configs/sky_corners.json, used by configs/sky.yaml). Checked three ways: the
+#    detector's verdict; every white-key gap measured against the grid (102/102 found per
+#    set-up, worst gap 1.0-1.5 px of the strip = 0.04-0.06 white keys, no octave block off
+#    by more than 0.018); the strips at 4x at the A0 end, the middle and the C8 end.
+
+# D1. strip cache (CPU, background; OpenCV reader; JPEG quality 90 as PianoVAM's cache)
+CONFIGS=configs/sky.yaml GB_PER_CACHE=30 bash scripts/build_caches.sh 8
+tail -f logs/build_caches.log                           # until "all caches done", 0 failed
+python -m pianovam_vision.build_cache --config configs/sky.yaml --check
+# D2. geometry on every clip, from the cache (black-key fit of A0 / C8 ends)
+python -m pianovam_vision.check_alignment --config configs/sky.yaml --csv results/alignment_sky.csv     > results/alignment_sky.txt 2>&1; tail -n 12 results/alignment_sky.txt
+# D3. sync without a model: key motion around the labelled onsets, per clip, against a
+#     dataset known to be in sync (PianoVAM valid, its cache); flagged = > 33 ms from it
+python -m pianovam_vision.motion_sync --config configs/vam_full.yaml --splits valid     --csv results/motion_sync_vam_valid.csv > results/motion_sync_vam_valid.txt 2>&1
+python -m pianovam_vision.motion_sync --config configs/sky.yaml --reference results/motion_sync_vam_valid.csv     --csv results/motion_sync_sky.csv --flag_out results/motion_sync_sky_flagged.txt     > results/motion_sync_sky.txt 2>&1
+# D4. pictures with the labels drawn (valid / train clips only): fingers on the marked keys?
+python -m pianovam_vision.preview --config configs/sky.yaml --record_time P03_graded_bach_minuet_g_r1     --snap_to_onset --time 20 --out_dir preview/sky
 ```
+
+`motion_sync` (phase D): for every clip, from the strip cache, the motion of each key's
+tile around its labelled onsets; the lag of the motion peak (sub-frame) is compared with
+the same measure on PianoVAM valid (known to be in sync). Clips more than 33 ms away are
+listed (`results/motion_sync_sky_flagged.txt`) and every result is given with and
+without them, as declared in section 2. The landmark check (`hands.alignment_curve`) adds
+a second, independent measure once the MediaPipe landmarks exist.
 
 Phase B code (`data.format: skypiano`): `metadata.load_recordings_skypiano` (one
 `Recording` per performance clip, named `P04_graded_clementi_op36_no1_r1`; split by player;
