@@ -158,6 +158,9 @@ against the release. The v0.3.5 copy stays as it is and is not used for any scor
   of the pre-registered criterion, so that no choice is made on test; the rest stays:
   zero-shot hand >= 98 % AND hand + finger at least 5 points above At Your Fingertips
   (test, tiers A+B).
+* (2026-12-10, later) The same criterion is ALSO reported on the 2,269 human-labelled
+  notes (P04 / P06 / P07), side by side with tiers A+B. Report only: human labels are
+  test data and decide nothing.
 
 ## 2. Plan (gates = stop and decide with the user)
 
@@ -326,7 +329,38 @@ for r in SKE3b_s2 SKE3b_s3; do
   python -m pianovam_vision.offset_scan --config configs/sky.yaml --split test --pred out/${r}_test \
       --csv results/${r}_offsets.csv > results/${r}_offsets.txt 2>&1
 done
+#    DONE 2026-12-10: results in section 4.
+
+# F. EVERYTHING ELSE, by one runner (phase E; GATE 4 = the user's OK on the job list and
+#    the time). Jobs: scripts/jobs_sky.txt. First the readiness check (foreground or nohup,
+#    ~15 min: tests, data, cache, inputs of every job, ONE training epoch on the GPU that
+#    measures the time per epoch):
+nohup bash scripts/preflight_sky.sh > logs/preflight_sky.txt 2>&1 &
+tail -f logs/preflight_sky.txt                          # until VERDICT: READY / NOT READY
+bash scripts/sky_all.sh dry                             # the job list, inputs, time left
+bash scripts/sky_all.sh start                           # in the background; PuTTY can close
+bash scripts/sky_all.sh status                          # done / running (epoch k of n) / next
+tail -f logs/sky_all.log
+bash scripts/sky_all.sh stop                            # runner + the running job
+#    A failure stops everything: cat logs/sky_all.FAILED (job, reason, last 40 lines);
+#    fix it, then `start` again (finished jobs skipped, a training resumes from last.pt).
+#    At the end: cat logs/sky_all.DONE (every job, hours, On@50 / On@100 per run).
+#    Tested without GPU or data (stub jobs): bash tests/sky_all_test.sh (PC: Git Bash;
+#    server: inside pytest, tests/test_sky_all.py).
 ```
+
+Gate 4 job list (`scripts/jobs_sky.txt`, 2026-12-10), in this order, one at a time:
+SKE4 fine-tuning PianoVAM -> SKY (`configs/sky_finetune.yaml` = sky.yaml + the E4 / R3E4
+changes: init from `vam_full_s2|s3`, lr 2e-4, 12 epochs, warmup 5 %), seeds 2 and 3, each
+evaluated; `offset_scan` of both (the key-shift check SKE3 could not settle); SKE1 KeyWise
+from scratch on SKY, seeds 1-3, each evaluated, `offset_scan` of each; SKR3 = the three R3
+models (`r3c_full*`) zero-shot on SKY, b = SKY-valid thresholds, a = R3's thresholds on
+the same outputs; SKE4 vs SKE1 (`compare_runs`, run k vs run k). Estimate before the
+preflight measurement: ~6 min per epoch (R3: 65 min per epoch for 21.8 h of training
+video; SKY has ~1.3 h) and ~10 min per evaluation (SKE3 took 8-9) = ~12 h. Optional, not
+in the list (commented out, can be added while it runs): SKA1 strip model and SKE7
+velocity head (`configs/sky_vel.yaml`), 3 seeds each (~15 h). Hands jobs are added after
+the hand code (gate 3, hands part).
 
 `motion_sync` (phase D): for every clip, from the strip cache, the motion of each key's
 tile around its labelled onsets; the lag of the motion peak (sub-frame) is compared with

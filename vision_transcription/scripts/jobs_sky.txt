@@ -1,0 +1,55 @@
+# SKY-Piano jobs for scripts/sky_all.sh (one at a time, in this order; SKY.md section 3 F).
+#
+#   bash scripts/preflight_sky.sh     then     bash scripts/sky_all.sh dry     then     start
+#
+# Kinds (see the head of sky_all.sh): train / eval / cmd. No comment at the end of a job
+# line. Every evaluation calibrates its thresholds on SKY valid (P03) and scores SKY test
+# (P04 P06 P07); test is never used for a choice. All runs are reported (all seeds).
+# SKE3 (PianoVAM zero-shot) was run by hand on 2026-12-10: results in SKY.md section 4.
+#
+# ---- notes, part 1: SKY-trained KeyWise (the paper-1 recipe, unchanged)
+# SKE4 = PianoVAM -> SKY fine-tuning (counterpart of paper E4 / R3E4); run k starts from
+# PianoVAM run k (run 1's checkpoint is lost, so seeds 2 and 3, as on R3).
+train  sky_finetune_s2  tiled  configs/sky_finetune.yaml  SKE4s2_sky_finetune  full_f1  train.seed=1235 train.init_from=runs/vam_full_s2/best.pt
+train  sky_finetune_s3  tiled  configs/sky_finetune.yaml  SKE4s3_sky_finetune  full_f1  train.seed=1236 train.init_from=runs/vam_full_s3/best.pt
+# the key-shift check that SKE3 could not settle (SKY.md section 2, check 1), on a model
+# that knows SKY: best pitch shift 0 on every clip, else the corners are wrong
+cmd    SKE4s2_offsets   results/SKE4s2_sky_finetune_offsets.txt  python -m pianovam_vision.offset_scan --config configs/sky.yaml --split test --pred out/SKE4s2_sky_finetune_test --csv results/SKE4s2_sky_finetune_offsets.csv
+cmd    SKE4s3_offsets   results/SKE4s3_sky_finetune_offsets.txt  python -m pianovam_vision.offset_scan --config configs/sky.yaml --split test --pred out/SKE4s3_sky_finetune_test --csv results/SKE4s3_sky_finetune_offsets.csv
+#
+# SKE1 = KeyWise from scratch on SKY, 3 seeds (the paper's E1 seeds)
+train  sky_full         tiled  configs/sky.yaml           SKE1_sky_full        full_f1  train.seed=1234
+train  sky_full_s2      tiled  configs/sky.yaml           SKE1s2_sky_full      full_f1  train.seed=1235
+train  sky_full_s3      tiled  configs/sky.yaml           SKE1s3_sky_full      full_f1  train.seed=1236
+cmd    SKE1_offsets     results/SKE1_sky_full_offsets.txt  python -m pianovam_vision.offset_scan --config configs/sky.yaml --split test --pred out/SKE1_sky_full_test --csv results/SKE1_sky_full_offsets.csv
+cmd    SKE1s2_offsets   results/SKE1s2_sky_full_offsets.txt  python -m pianovam_vision.offset_scan --config configs/sky.yaml --split test --pred out/SKE1s2_sky_full_test --csv results/SKE1s2_sky_full_offsets.csv
+cmd    SKE1s3_offsets   results/SKE1s3_sky_full_offsets.txt  python -m pianovam_vision.offset_scan --config configs/sky.yaml --split test --pred out/SKE1s3_sky_full_test --csv results/SKE1s3_sky_full_offsets.csv
+#
+# ---- notes, part 2: the R3 models zero-shot on SKY (SKR3; evaluation only, ~10 min each).
+# b = thresholds from SKY valid; a = R3's own thresholds, on the same model outputs.
+# The R3 models read SKY's 720p strip cache (as R3E5b read PianoVAM's).
+eval   SKR3b_s1  configs/r3c.yaml  runs/r3c_full/best.pt     full_f1  data=configs/sky.yaml ov=keyboard.decode_height=720
+eval   SKR3b_s2  configs/r3c.yaml  runs/r3c_full_s2/best.pt  full_f1  data=configs/sky.yaml ov=keyboard.decode_height=720
+eval   SKR3b_s3  configs/r3c.yaml  runs/r3c_full_s3/best.pt  full_f1  data=configs/sky.yaml ov=keyboard.decode_height=720
+eval   SKR3a_s1  configs/r3c.yaml  runs/r3c_full/best.pt     full_f1  data=configs/sky.yaml ov=keyboard.decode_height=720 from=results/R3E1_r3c_full_calibrate.txt rolls=SKR3b_s1
+eval   SKR3a_s2  configs/r3c.yaml  runs/r3c_full_s2/best.pt  full_f1  data=configs/sky.yaml ov=keyboard.decode_height=720 from=results/R3E1s2_r3c_full_calibrate.txt rolls=SKR3b_s2
+eval   SKR3a_s3  configs/r3c.yaml  runs/r3c_full_s3/best.pt  full_f1  data=configs/sky.yaml ov=keyboard.decode_height=720 from=results/R3E1s3_r3c_full_calibrate.txt rolls=SKR3b_s3
+#
+# ---- notes, part 3: comparisons (CPU; Wilcoxon over the 332 test clips + Holm + bootstrap)
+# fine-tuning vs from scratch, run k against run k (seeds 2 and 3, as R3E4 vs R3E1)
+cmd    SKE4_vs_SKE1     results/SKE4_vs_SKE1_sky.txt  python paper/compare_runs.py --results results --a SKE4s2_sky_finetune,SKE4s3_sky_finetune --b SKE1s2_sky_full,SKE1s3_sky_full
+#
+# ---- optional (decided at gate 4; uncomment to add -- the runner reads this file again
+# before every job, so they can be added while it runs). Paper-1 ablations on SKY:
+# SKA1 = one global strip model (no tiles), SKE7 = KeyWise + velocity head (named variants).
+#train  sky_strip        strip  configs/sky.yaml           SKA1_sky_strip       full_f1  train.seed=1234
+#train  sky_strip_s2     strip  configs/sky.yaml           SKA1s2_sky_strip     full_f1  train.seed=1235
+#train  sky_strip_s3     strip  configs/sky.yaml           SKA1s3_sky_strip     full_f1  train.seed=1236
+#train  sky_vel          tiled  configs/sky_vel.yaml       SKE7_sky_vel         full_f1  train.seed=1234
+#train  sky_vel_s2       tiled  configs/sky_vel.yaml       SKE7s2_sky_vel       full_f1  train.seed=1235
+#train  sky_vel_s3       tiled  configs/sky_vel.yaml       SKE7s3_sky_vel       full_f1  train.seed=1236
+#
+# ---- hands (KeyWise-H on SKY): added after the hand code and gate 3 (landmarks):
+# rules incl. the pre-registered criterion on tiers A+B AND on the 2,269 human-labelled
+# notes (user, 2026-12-10), corner-jitter levels (chosen on P03), video models zero-shot,
+# in-domain LOPO, end to end on the SKE1 / SKE4 notes.

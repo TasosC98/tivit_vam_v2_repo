@@ -1,0 +1,13 @@
+# KeyWise with the velocity head on SKY-Piano (paper-1 run E7, as vam_vel.yaml / r3c_vel.yaml):
+# a named variant, reported next to KeyWise, never instead of it. The Disklavier records
+# velocity, so ++Vel and ++Off++Vel can be scored. Optional job in scripts/jobs_sky.txt.
+#
+#   CONFIG=configs/sky_vel.yaml bash scripts/run_experiment.sh sky_vel tiled
+base: sky.yaml
+
+model:
+  use_velocity: true
+
+train:
+  velocity_loss_weight: 1.0
+  out_dir: runs/sky_vel

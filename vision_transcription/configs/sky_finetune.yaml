@@ -1,0 +1,18 @@
+# PianoVAM -> SKY-Piano fine-tuning (SKE4): start from a paper KeyWise checkpoint and train
+# on SKY with the counterpart of paper run E4 (yt_finetune.yaml) and R3E4
+# (r3c_finetune.yaml): weights only, fresh optimizer and schedule, a third of the
+# from-scratch learning rate, 12 epochs. Everything else = configs/sky.yaml.
+# Run k starts from PianoVAM run k (run 1's checkpoint is lost; runs 2-3 exist):
+#
+#   CONFIG=configs/sky_finetune.yaml bash scripts/run_experiment.sh sky_finetune_s2 tiled \
+#       train.seed=1235 train.init_from=runs/vam_full_s2/best.pt
+#
+# (normally started by scripts/sky_all.sh from scripts/jobs_sky.txt)
+base: sky.yaml
+
+train:
+  init_from: runs/vam_full_s2/best.pt
+  lr: 0.0002
+  epochs: 12
+  warmup_frac: 0.05
+  out_dir: runs/sky_finetune
