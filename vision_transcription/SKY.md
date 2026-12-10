@@ -200,9 +200,14 @@ Checks before any number is trusted, fixed now:
 1. corners: per-octave check of every camera set-up (the R3 lesson: a one-key shift is
    invisible to `check_alignment`); after SKE3, `offset_scan` must find best key shift 0
    on every clip (else the corners are wrong, not the model);
-2. sync: card offsets are the labels; phase D measures each clip's lag with the landmarks;
-   clips more than 2 frames (33 ms) from the card are listed and the results are given with
-   and without them (never removed silently); 50 and 100 ms are always both reported;
+2. sync: card offsets are the labels (no correction, no clip removed); 50 and 100 ms are
+   always both reported. CHANGED 2026-12-10, after the phase-D data check and before any
+   SKY model result: the per-clip rule "clips > 33 ms from the reference are listed and
+   results given without them" is dropped -- the model-free measure cannot judge single
+   SKY clips (it flagged 333 of 724, see phase D below). Instead, a model-based timing
+   check: `offset_scan` on the SKE3 test outputs (per-clip best lag and drift, reported,
+   never used for a choice), and one named calibration variant, SKE3c = SKE3b + one onset
+   time shift tuned on SKY valid (P03) only (`TIMING=1`), reported next to SKE3a/b;
 3. no choice on test: checkpoints, thresholds and any calibration from valid (P03) only;
    all seeds reported;
 4. one job at a time on the server (training never next to an evaluation).
@@ -279,14 +284,57 @@ python -m pianovam_vision.motion_sync --config configs/vam_full.yaml --splits va
 python -m pianovam_vision.motion_sync --config configs/sky.yaml --reference results/motion_sync_vam_valid.csv     --csv results/motion_sync_sky.csv --flag_out results/motion_sync_sky_flagged.txt     > results/motion_sync_sky.txt 2>&1
 # D4. pictures with the labels drawn (valid / train clips only): fingers on the marked keys?
 python -m pianovam_vision.preview --config configs/sky.yaml --record_time P03_graded_bach_minuet_g_r1     --snap_to_onset --time 20 --out_dir preview/sky
+#    DONE 2026-12-10 (notes part of GATE 3 passed):
+#    D1 cache: all 724 clips (check: train+valid 392 cached, 0 undecodable; the 332 test
+#       clips were all read by D3, none skipped).
+#    D2 geometry: 724/724 OK; worst-end error median 0.04, 95th pct 0.10, max 0.17 white
+#       keys (a model column is 0.59); no clip at the search limit.
+#    D3 sync, model-free: PianoVAM valid (9 recordings) median lag -8.8 ms, but 2 of its 9
+#       at -105 / +75 ms with thousands of notes -> the measure itself can be 3 frames off.
+#       SKY: median -34 ms in every split, set-up (220819 at 30 fps and 240828 at 59.94),
+#       offset method and player -> SKY's key motion comes ~25 ms (under one frame) earlier
+#       before the label than PianoVAM's; on clear peaks (contrast >= 3, 476 clips) -34 ms
+#       [IQR -47, -18]. Per clip it is noise: 84 clips |lag| > 150 ms (repeated notes,
+#       octave repeats: the profile has a peak every repetition), the two rounds of the
+#       same exercise agree only weakly (r = 0.29), dense pedalled pieces (contrast ~1)
+#       scatter both ways, no link to the card offset (r = -0.05). 333 clips flagged by
+#       the 33 ms rule = the measure's noise + the -25 ms shift, not a list of bad clips:
+#       the rule is replaced (section 2, check 2). Causes of the -25 ms that a model will
+#       tell apart: a constant bias of the audio-based offsets (camera audio latency) or
+#       a different motion-to-onset delay of these players; SKE3c / offset_scan measure it.
+#    D4 pictures (P03 valid, P05 train): the fingers are on the marked keys (P03 left
+#       pinky on G2; P05 left hand on F#3 + G#3, right thumb on C4).
+
+# E. FIRST EXPERIMENT, SKE3: PianoVAM checkpoints zero-shot on SKY (evaluation only, GPU;
+#    nothing else on the GPU). b = thresholds from SKY valid (computes the valid + test
+#    outputs once, kept in rolls/); then a = PianoVAM's thresholds and c = b + one time
+#    shift tuned on SKY valid reuse those outputs (copy of rolls/, CPU only).
+for s in 2 3; do
+  DATA_CONFIG=configs/sky.yaml \
+    bash scripts/evaluate_run.sh SKE3b_s$s configs/vam_full.yaml runs/vam_full_s$s/best.pt full_f1
+done
+#    after both are done:
+for s in 2 3; do
+  cp -r rolls/SKE3b_s$s rolls/SKE3a_s$s; cp -r rolls/SKE3b_s$s rolls/SKE3c_s$s
+  DATA_CONFIG=configs/sky.yaml THRESHOLDS_FROM=results/E1s${s}_vam_full_calibrate.txt \
+    bash scripts/evaluate_run.sh SKE3a_s$s configs/vam_full.yaml runs/vam_full_s$s/best.pt full_f1
+  DATA_CONFIG=configs/sky.yaml TIMING=1 TIMING_GRID=-0.10:0.10:0.01 \
+    bash scripts/evaluate_run.sh SKE3c_s$s configs/vam_full.yaml runs/vam_full_s$s/best.pt full_f1
+done
+#    then the time / pitch scan of the test outputs (CPU): best key shift must be 0
+for r in SKE3b_s2 SKE3b_s3; do
+  python -m pianovam_vision.offset_scan --config configs/sky.yaml --split test --pred out/${r}_test \
+      --csv results/${r}_offsets.csv > results/${r}_offsets.txt 2>&1
+done
 ```
 
 `motion_sync` (phase D): for every clip, from the strip cache, the motion of each key's
 tile around its labelled onsets; the lag of the motion peak (sub-frame) is compared with
-the same measure on PianoVAM valid (known to be in sync). Clips more than 33 ms away are
-listed (`results/motion_sync_sky_flagged.txt`) and every result is given with and
-without them, as declared in section 2. The landmark check (`hands.alignment_curve`) adds
-a second, independent measure once the MediaPipe landmarks exist.
+the same measure on PianoVAM valid (known to be in sync). It lists clips more than 33 ms
+away (`results/motion_sync_sky_flagged.txt`); on SKY that list is mostly the measure's
+noise (phase D result above), so it is kept as a record and NOT used to remove clips
+(section 2, check 2). The landmark check (`hands.alignment_curve`) adds a second,
+independent measure once the MediaPipe landmarks exist.
 
 Phase B code (`data.format: skypiano`): `metadata.load_recordings_skypiano` (one
 `Recording` per performance clip, named `P04_graded_clementi_op36_no1_r1`; split by player;
