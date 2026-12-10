@@ -3,12 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>R3 keyboard corners</title>
+<title>Keyboard corners (R3 / SKY-Piano)</title>
 <!--
-  Annotate the four keyboard corners of every R3 session (see pianovam_vision/corners.py).
-  Open this file in Chrome / Edge / Firefox (no server, nothing is uploaded), choose the
-  folder written by `python -m pianovam_vision.corners export`, set the corners, and
-  download r3_corners.json. Progress is also kept in this browser (localStorage).
+  Annotate the four keyboard corners of every R3 session or SKY-Piano camera set-up (see
+  pianovam_vision/corners.py). Open this file in Chrome / Edge / Firefox (no server, nothing
+  is uploaded), choose the folder written by `python -m pianovam_vision.corners export`, set
+  the corners, and download the JSON (R3: r3_corners.json; SKY-Piano: sky_corners_hand.json).
+  Progress is also kept in this browser (localStorage, one store per dataset).
+  SKY-Piano: every picture starts from the automatic detector's corners (dashed white); its
+  first guess is dashed orange; the pictures the detector is unsure about come first.
 -->
 <style>
   :root { --bg:#15171c; --panel:#1f232a; --line:#333a44; --fg:#e7e9ec; --muted:#9aa3ad;
@@ -38,18 +41,20 @@
 <body>
 <header>
   <div class="bar">
-    <b>R3 keyboard corners</b>
+    <b id="title">Keyboard corners</b>
     <label>Exported folder: <input type="file" id="folder" webkitdirectory></label>
     <label>Continue from JSON: <input type="file" id="prev" accept=".json"></label>
-    <button id="save">Download r3_corners.json</button>
+    <button id="save">Download corners JSON</button>
     <span id="count"></span>
   </div>
   <div class="help">
     Drag a handle, or press <kbd>1</kbd>–<kbd>4</kbd> and click. <kbd>←↑→↓</kbd> nudge 0.25 px
     (<kbd>Shift</kbd> 2 px) · <kbd>Enter</kbd> done → next · <kbd>N</kbd>/<kbd>P</kbd> next/previous ·
-    <kbd>C</kbd> copy previous session · <kbd>R</kbd> official box · <kbd>O</kbd> show/hide official box.
-    Goal: in the strip at the bottom, every black key sits in its outlined box and the white-key
-    lines fall on the gaps between white keys, from A0 (left) to C8 (right).
+    <kbd>C</kbd> copy previous session · <kbd>R</kbd> back to the official box / detector's corners ·
+    <kbd>O</kbd> show/hide the dashed references (white: official box or detector, orange: detector's first guess).
+    Goal: in the strip at the bottom, the white-key lines fall on the gaps between white keys,
+    from A0 (left) to C8 (right), and every black key sits in or right next to its outlined box
+    (on a real piano C#/D# and F#/A# sit a little outward of the boxes: judge by the gaps).
   </div>
 </header>
 <main>
@@ -136,10 +141,10 @@ function warpStrip(src, sw, sh, quad, W, Hs) {
 const W = 1408, HS = 112;                                // strip size of configs/r3.yaml
 const NAMES = ["A0 back", "C8 back", "C8 front", "A0 front"];
 const COLORS = ["#ff5252", "#ffd740", "#69f0ae", "#40c4ff"];
-const LS_KEY = "r3_corners_v1";
+let LS_KEY = "r3_corners_v1";               // SKY-Piano exports switch to their own store
 const KEYS = keyGeometry(W, HS);
 const S = { sessions: [], files: new Map(), ann: {}, cur: -1, img: null, data: null,
-            sel: 0, showOfficial: true, views: {}, drag: null, frameSize: [1920, 1080] };
+            sel: 0, showOfficial: true, views: {}, drag: null, frameSize: [1920, 1080], sky: false };
 const $ = id => document.getElementById(id);
 
 function loadLocal() { try { const t = localStorage.getItem(LS_KEY); if (t) S.ann = JSON.parse(t) || {}; } catch (e) {} }
@@ -169,6 +174,10 @@ $("folder").addEventListener("change", async ev => {
   }
   if (!meta) { $("info").textContent = "No sessions.json in that folder."; return; }
   const j = JSON.parse(await meta.text());
+  S.sky = j.format === "sky_sessions_v1";
+  LS_KEY = S.sky ? "sky_corners_v1" : "r3_corners_v1";
+  S.ann = {}; loadLocal();
+  $("title").textContent = S.sky ? "SKY-Piano keyboard corners" : "R3 keyboard corners";
   S.sessions = j.sessions;
   if (S.sessions.length) S.frameSize = S.sessions[0].frame_size;
   renderList();
@@ -178,7 +187,7 @@ $("folder").addEventListener("change", async ev => {
 $("prev").addEventListener("change", async ev => {
   const f = ev.target.files[0]; if (!f) return;
   const j = JSON.parse(await f.text());
-  if (j.format !== "r3_corners_v1") { alert("Not an r3_corners_v1 file"); return; }
+  if (j.format !== "r3_corners_v1" && j.format !== "corners_v1") { alert("Not a corners file (r3_corners_v1 / corners_v1)"); return; }
   for (const [k, p] of Object.entries(j.corners)) S.ann[k] = { pts: copyPts(p), done: true };
   saveLocal(); renderList(); if (S.cur >= 0) open(S.cur);
 });
@@ -189,13 +198,13 @@ $("save").addEventListener("click", () => {
     if (a && a.done) corners[s.session] = a.pts.map(q => [+q[0].toFixed(2), +q[1].toFixed(2)]);
   }
   const todo = S.sessions.filter(s => !corners[s.session]).map(s => s.session);
-  const out = { format: "r3_corners_v1", frame_size: S.frameSize,
+  const out = { format: S.sky ? "corners_v1" : "r3_corners_v1", frame_size: S.frameSize,
                 order: "A0 back, C8 back, C8 front, A0 front (native frame px)",
                 created: new Date().toISOString(), n: Object.keys(corners).length,
                 not_done: todo, corners };
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: "application/json" }));
-  a.download = "r3_corners.json"; a.click();
+  a.download = S.sky ? "sky_corners_hand.json" : "r3_corners.json"; a.click();
   if (todo.length) alert(`Saved ${out.n} sessions; ${todo.length} not done yet (listed in "not_done").`);
 });
 
@@ -203,11 +212,14 @@ function open(i) {
   if (i < 0 || i >= S.sessions.length) return;
   S.cur = i;
   const s = sess(), prev = S.sessions[i - 1];
-  // start: own annotation > previous session with the same official box > official box
+  // start: own annotation > (SKY: the detector's corners) > previous session with the same
+  // official box > official box > (no detection) a plain box in the usual place
   if (S.ann[s.session]) s._start = S.ann[s.session].pts;
+  else if (S.sky && s.official) { s._start = copyPts(s.official); s._from = "detector"; }
   else if (prev && prev.group === s.group && S.ann[prev.session]) {
     s._start = copyPts(S.ann[prev.session].pts); s._from = prev.session;
-  } else { s._start = copyPts(s.official); s._from = "official box"; }
+  } else if (s.official) { s._start = copyPts(s.official); s._from = "official box"; }
+  else { s._start = plainBox(s); s._from = "a plain box (the detector found nothing)"; }
   const f = S.files.get(s.image);
   if (!f) { $("info").textContent = `missing image ${s.image}`; return; }
   const img = new Image();
@@ -219,6 +231,12 @@ function open(i) {
     fitViews(); renderList(); render();
   };
   img.src = URL.createObjectURL(f);
+}
+
+function plainBox(s) {                                  // [A0 back, C8 back, C8 front, A0 front]
+  const [w, h] = s.frame_size || S.frameSize;
+  const l = 0.08 * w, r = 0.92 * w, t = 0.38 * h, b = 0.6 * h;
+  return s.orientation === "rot180" ? [[r, b], [l, b], [l, t], [r, t]] : [[l, t], [r, t], [r, b], [l, b]];
 }
 
 // ---- views: image <-> canvas ----
@@ -267,9 +285,12 @@ function drawImageView(v) {
     }
   }
   if (S.showOfficial) {
-    g.setLineDash([6, 4]); g.strokeStyle = "rgba(255,255,255,0.6)";
-    const o = sess().official;
-    for (let i = 0; i < 4; i++) line(o[i], o[(i + 1) % 4]);
+    const refs = [[sess().first, "rgba(255,171,64,0.8)"], [sess().official, "rgba(255,255,255,0.6)"]];
+    for (const [o, col] of refs) {
+      if (!o) continue;
+      g.setLineDash([6, 4]); g.strokeStyle = col;
+      for (let i = 0; i < 4; i++) line(o[i], o[(i + 1) % 4]);
+    }
     g.setLineDash([]);
   }
   g.strokeStyle = "#4fc3f7"; g.lineWidth = 1.5;
@@ -307,11 +328,17 @@ function render() {
   for (const v of Object.values(S.views)) drawImageView(v);
   drawStrip();
   const s = sess(), p = pts(), a = S.ann[s.session];
-  const moved = p.map((q, i) => Math.hypot(q[0] - s.official[i][0], q[1] - s.official[i][1]).toFixed(1));
+  const moved = s.official ? p.map((q, i) => Math.hypot(q[0] - s.official[i][0], q[1] - s.official[i][1]).toFixed(1)) : ["-"];
+  const d = s.detector;
+  const det = !d ? "" : d.error ? ` · <span class="st-edit">detector failed: ${d.error}</span>`
+    : ` · detector <span class="${d.ok ? "st-done" : "st-edit"}">${d.ok ? "OK" : "LOOK AT IT"}</span>:`
+      + ` black keys ${d.black_keys}/36, gaps ${d.gaps_found}/${d.gaps_total}, front ${d.front_points},`
+      + ` worst octave ${d.worst_octave_wk} white keys, end contrast ${d.end_contrast}`
+      + (d.octave_moved ? `, numbering moved ${d.octave_moved} octave(s)` : "");
   $("info").innerHTML = `<b>${s.session}</b> · ${s.subset} · ${s.splits.map(x => x === "test" ? `<span class="test">${x}</span>` : x).join("/")}`
-    + ` · ${s.chunks} chunks · box group ${s.group} · `
+    + ` · ${s.chunks} ${S.sky ? "clips" : "chunks"} · ${S.sky ? s.orientation : "box group " + s.group} · `
     + (a && a.done ? `<span class="st-done">done</span>` : a ? `<span class="st-edit">edited, not done</span>` : `start: ${s._from}`)
-    + ` · moved from official (px): ${moved.join(" / ")} · selected: <span style="color:${COLORS[S.sel]}">${S.sel + 1} ${NAMES[S.sel]}</span>`;
+    + ` · moved from ${S.sky ? "detector" : "official"} (px): ${moved.join(" / ")} · selected: <span style="color:${COLORS[S.sel]}">${S.sel + 1} ${NAMES[S.sel]}</span>` + det;
   const done = S.sessions.filter(x => S.ann[x.session] && S.ann[x.session].done).length;
   $("count").textContent = `${done} / ${S.sessions.length} done`;
 }
@@ -319,7 +346,7 @@ function renderList() {
   const el = $("list"); el.innerHTML = "";
   let g = -1;
   S.sessions.forEach((s, i) => {
-    if (s.group !== g) { g = s.group; const h = document.createElement("div"); h.className = "grp"; h.textContent = `box group ${g}`; el.appendChild(h); }
+    if (s.group !== g) { g = s.group; const h = document.createElement("div"); h.className = "grp"; h.textContent = s.group_label || `box group ${g}`; el.appendChild(h); }
     const a = S.ann[s.session], r = document.createElement("div");
     r.className = "row" + (i === S.cur ? " cur" : "");
     const st = a && a.done ? `<span class="st-done">✓</span>` : a ? `<span class="st-edit">•</span>` : "&nbsp;";
@@ -375,7 +402,7 @@ window.addEventListener("keydown", e => {
     const prev = S.sessions[S.cur - 1];
     if (prev && S.ann[prev.session]) { setPts(copyPts(S.ann[prev.session].pts), false); fitViews(); render(); }
   }
-  else if (k === "r" || k === "R") { setPts(copyPts(sess().official), false); fitViews(); render(); }
+  else if ((k === "r" || k === "R") && sess().official) { setPts(copyPts(sess().official), false); fitViews(); render(); }
   else if (k === "o" || k === "O") { S.showOfficial = !S.showOfficial; render(); }
 });
 </script>

@@ -53,10 +53,12 @@ again 2026-12-09 at full resolution):
 
 * All 88 keys are inside the frame in every usable session; the keyboard spans about
   1660 px (220819), 1430 px (240523) and 1510 px (240828) of the 1920.
-* **The camera / keyboard is not identical for all players of 220819**: the white-key
-  front edge sits ~10-25 px higher or lower from player to player, and the strip behind
-  the black keys is visible for P02 but covered for P01. 240828 looks the same for all
-  five players (within a few px). So corners are exported per session AND per player.
+* Camera per player: by eye (2026-12-09) the 220819 keyboard seemed to sit 10-25 px
+  differently from player to player; the corner detector (2026-12-10) puts P01, P02, P08
+  and P09 within ~3 px of each other (the strip behind the black keys is visible for some
+  players only, which misled the eye), and P04 / P06 / P07 of 240828 within ~2.5 px.
+  Corners are still set per camera set-up = session x player (`sky_group`): it costs
+  nothing and absorbs small moves.
 * The automatic face mosaic sometimes lands on the keys (seen in 220819 P01, P09 and
   240523 P08, where a third of the keyboard is hidden). Such clips are found with a rule
   fixed before any scoring (phase D) and left out.
@@ -169,13 +171,27 @@ against the release. The v0.3.5 copy stays as it is and is not used for any scor
 | F | results, reports, cross-links | PC | |
 
 Corners (phase C): SKY has no corners, so a detector proposes them and the user only
-corrects. It is a geometric model of the 88-key keyboard, not a trained network: it finds
-the black keys in the session picture (dark blobs inside the bright white-key band), puts
-them in order with the 2-3 pattern, fits the strip homography to their back and front
-ends, and polishes with the black-key / white-key-gap fit of `corners.py refine` (no
-labels). The tool then shows, per picture, the detector's first guess (dashed), its
-refined corners (the start, solid) and how sure it is (black keys found, fit error), so
-the pictures that need a human look come first.
+corrects (`corners.detect_corners`, no labels, a geometric model of the 88-key keyboard,
+not a trained network): (1) the black keys = dark, tall, solid blobs on one row (only
+short dark runs per image row, so a dark fallboard cannot join them); (2) numbered by the
+2-3 pattern from pairs one octave apart (real black keys are NOT where the model grid
+draws them: C#/D# and F#/A# sit 0.12-0.17 white keys outward), then a gentle curve for
+the perspective; (3) of the possible octaves, the one whose strip ends ON the keyboard's
+ends (bright key inside, dark end block outside) -- with one end hidden the pattern also
+fits an octave off (seen on a 240523 frame); (4) back = black keys' back ends, front =
+the white keys' front edge, black-key length free (SKY's end at 0.68 of the strip, the
+model's 0.62); (5) left-right from the 51 white-key gaps at two heights (exactly k/52 on
+every piano) and the 15 gaps without a black key (B-C, E-F) near the key backs, three
+rounds. Its verdict: black keys found, gaps found, end contrast, and the offset of the
+gaps per octave after the fit (the check a person makes). On the real pictures (3 median
+pictures of 240828, 5 single frames of 220819 / 240523): per-octave offset <= 0.018 white
+keys (~0.5 px of the strip) on all 8, all 36 black keys on the medians; frames with many
+hands are flagged. `corners.py export` (SKY config) writes one median picture per camera
+set-up + the detector's corners (`sessions.json`, `detected_corners.json`); the tool
+(`scripts/corner_tool.html`) starts every picture from the detector's corners (dashed
+white), shows its first guess (dashed orange) and its verdict, and lists the pictures it
+is unsure about first; the user corrects and downloads `sky_corners_hand.json`;
+`corners.py refine` (SKY gap rows) lines them up -> `configs/sky_corners.json`.
 
 **First experiment = SKE3** (after C and D): the paper's PianoVAM checkpoints
 (`runs/vam_full_s2`, `_s3`) zero-shot on SKY, evaluation only (no training, ~1 GPU hour):
@@ -237,6 +253,13 @@ python -m pianovam_vision.sky_audit --root $R16 --out results/sky_audit_v0316 --
 #    label shifts per split; corners "NOT SET" until phase C. Whole test suite first.
 python -m pytest tests -q
 python -m pianovam_vision.check_data --config configs/sky.yaml
+
+# C. keyboard corners (CPU, ~2 min): one median picture per camera set-up (10) + the
+#    detector's corners; then on the PC: the tool, refine, check (GATE 2)
+python -m pianovam_vision.corners export --config configs/sky.yaml --out ~/sky_corner_frames
+#    PC: copy ~/sky_corner_frames, open scripts/corner_tool.html, choose the folder, check /
+#    correct every picture (Enter = done), download sky_corners_hand.json; then
+python -m pianovam_vision.corners refine --frames <the copied folder>     --corners sky_corners_hand.json --out configs/sky_corners.json
 ```
 
 Phase B code (`data.format: skypiano`): `metadata.load_recordings_skypiano` (one

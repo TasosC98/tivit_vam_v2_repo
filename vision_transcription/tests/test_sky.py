@@ -28,7 +28,9 @@ CLIPS = [
     ("data/P03/graded/bach_minuet_g/r1", 3, "graded", "bach_minuet_g", 1, "240828", "-0.150"),
     ("data/P04/graded/clementi_op36_no1/r1", 4, "graded", "clementi_op36_no1", 1, "240828", "-0.102"),
     ("data/P05/free/scriabin_sonata_no_2/r1", 5, "free", "scriabin_sonata_no_2", 1, "240828", "-0.120"),
-    ("data/P08/takes/240523_T9_P1_t1", 8, "free", "chopin_ballade_1", 1, "240523", "1.338"),
+    # 240523: whole takes, piece_id and round EMPTY in performances.csv (as in v0.3.16)
+    ("data/P08/takes/240523_T9_P1_t1", 8, "free", "", "", "240523", "1.338"),
+    ("data/P08/takes/240523_T9_P2_t1", 8, "free", "", "", "240523", "0.020"),
     ("data/P10/technique1/fink_4/r1", 10, "technique1", "fink_4", 1, "221112", None),      # no top
     ("data/P07/technique2/scale_fast/r1", 7, "technique2", "scale_fast", 1, "240828", None),  # no top
 ]
@@ -74,7 +76,7 @@ def test_loader_split_by_player_offsets_and_exclusions(tmp_path):
     by = {r.record_time: r for r in recs}
     assert sorted(by) == ["P01_technique2_arpeggio_fast_r1", "P03_graded_bach_minuet_g_r1",
                           "P04_graded_clementi_op36_no1_r1", "P05_free_scriabin_sonata_no_2_r1",
-                          "P08_free_chopin_ballade_1_r1"]
+                          "P08_free_240523_T9_P1_t1", "P08_free_240523_T9_P2_t1"]
     r = by["P04_graded_clementi_op36_no1_r1"]
     assert (r.split, r.performer, r.subset, r.session) == ("test", "P04", "P04", "240828_P04")
     assert r.label_shift == pytest.approx(0.102) and r.offset_method == "audio"
@@ -82,8 +84,9 @@ def test_loader_split_by_player_offsets_and_exclusions(tmp_path):
     assert r.label_filename == "data/P04/graded/clementi_op36_no1/r1/midi.mid"
     assert np.isnan(r.corners).all()                          # no corners file yet
     assert by["P03_graded_bach_minuet_g_r1"].split == "valid"
-    assert by["P08_free_chopin_ballade_1_r1"].session == "240523_P08"    # a whole take
-    assert rep == {"train: used": 3, "valid: used": 1, "test: used": 1,
+    assert by["P08_free_240523_T9_P1_t1"].session == "240523_P08"       # a whole take
+    assert by["P08_free_240523_T9_P1_t1"].piece == "240523_T9_P1_t1"
+    assert rep == {"train: used": 4, "valid: used": 1, "test: used": 1,
                    "train: video_offset_s not measured": 1, "no top video": 1,
                    "session not used": 1}
     # with require_offset=False the unmeasured clip comes back, unshifted
@@ -112,7 +115,7 @@ def test_labels_move_onto_the_video_clock(tmp_path):
     assert [round(n.onset, 3) for n in notes] == [0.402, 1.102]
     assert [round(n.offset, 3) for n in notes] == [0.602, 1.302]
     # 240523 take: +1.338 s -> the first note happens before the video starts: dropped
-    notes = read_reference(by["P08_free_chopin_ballade_1_r1"], cfg)
+    notes = read_reference(by["P08_free_240523_T9_P1_t1"], cfg)
     assert [round(n.onset, 3) for n in notes] == []                     # 1.00 - 1.338 < 0 too
     assert reference_path(by["P01_technique2_arpeggio_fast_r1"], cfg) == \
         root / "data/P01/technique2/arpeggio_fast/r1/midi.mid"
@@ -133,9 +136,9 @@ def test_corners_file_per_camera_setup(tmp_path):
     p.write_text(json.dumps({"format": "corners_v1", "corners": {g: q for g in groups}}))
     corners = load_r3_corners(p)
     recs = load_recordings_skypiano(root, splits=SPLITS, corners=corners)
-    assert all(np.allclose(r.corners, q) for r in recs) and len(recs) == 5
+    assert all(np.allclose(r.corners, q) for r in recs) and len(recs) == 6
     cfg = load_config(ROOT / "configs/sky.yaml", [f"data.root={root.as_posix()}", f"data.sky_corners={p.as_posix()}"])
-    assert len(recordings_from_cfg(cfg)) == 5
+    assert len(recordings_from_cfg(cfg)) == 6
 
 
 def test_sky_config_is_the_paper_recipe():

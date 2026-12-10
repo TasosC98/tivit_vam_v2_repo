@@ -457,13 +457,17 @@ def load_recordings_skypiano(
                 continue
             c = (np.asarray(corners[group], dtype=np.float32) if corners is not None
                  else np.full((4, 2), np.nan, dtype=np.float32))
-            name = f"P{pid:02d}_{row['task']}_{row['piece_id']}_r{row['round']}"
+            piece, rnd = (row.get("piece_id") or "").strip(), (row.get("round") or "").strip()
+            # the 240523 free pieces are whole takes without piece_id / round: their
+            # folder name (240523_T9_P1_t1) is what tells them apart
+            name = (f"P{pid:02d}_{row['task']}_{piece}_r{rnd}" if piece and rnd
+                    else f"P{pid:02d}_{row['task']}_{folder.rsplit('/', 1)[-1]}")
             if name in names:
                 raise ValueError(f"SKY-Piano: two performances named {name}")
             names.add(name)
             off, method = offsets[folder]
             recs.append(Recording(
-                record_time=name, split=split, corners=c, piece=row["piece_id"],
+                record_time=name, split=split, corners=c, piece=piece or folder.rsplit("/", 1)[-1],
                 performer=f"P{pid:02d}", video_filename=f"{folder}/top.mp4",
                 label_filename=f"{folder}/midi.mid", subset=f"P{pid:02d}", session=group,
                 label_shift=-float(off or 0.0), offset_method=method or "unmeasured"))
