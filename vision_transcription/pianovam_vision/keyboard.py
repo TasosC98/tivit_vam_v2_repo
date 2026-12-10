@@ -17,6 +17,11 @@ def perspective_matrix(corners: np.ndarray, width: int, height: int) -> np.ndarr
     """Matrix that maps the keyboard quad [LT, RT, RB, LB] -> [W x H] rect."""
     import cv2  # lazy: keeps the module importable (helpers, tests) without OpenCV
 
+    c = np.asarray(corners, dtype=np.float64)
+    if c.shape != (4, 2) or not np.isfinite(c).all():
+        # SKY-Piano without data.sky_corners gives NaN corners: never warp with them
+        raise ValueError(f"keyboard corners missing or invalid: {c.tolist()} "
+                         "(set the corners file of this dataset, e.g. data.sky_corners)")
     dst = np.array(
         [[0, 0], [width, 0], [width, height], [0, height]], dtype=np.float32
     )

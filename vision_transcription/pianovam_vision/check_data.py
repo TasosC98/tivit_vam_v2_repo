@@ -92,9 +92,24 @@ def main() -> None:
         print(f"[FATAL] metadata not found: {meta}")
         return
 
-    recs = recordings_from_cfg(cfg)
+    report = {}
+    recs = recordings_from_cfg(cfg, report=report)
     print(f"metadata: {meta}  ({len(recs)} recordings, format={fmt})")
     print("split counts:", dict(Counter(r.split for r in recs)))
+    if report:
+        print("clips used / left out:", dict(sorted(report.items())))
+    if fmt == "skypiano":
+        import numpy as np
+
+        corners = "set" if np.isfinite(recs[0].corners).all() else "NOT SET (data.sky_corners)"
+        print(f"keyboard corners: {corners}")
+        for sp in sorted({r.split for r in recs}):
+            rs = [r for r in recs if r.split == sp]
+            sh = np.array([r.label_shift for r in rs]) * 1000
+            print(f"  {sp:5}: players {' '.join(sorted({r.performer for r in rs}))}; "
+                  f"camera set-ups {' '.join(sorted({r.session for r in rs}))}; {len(rs)} clips; "
+                  f"offset method {dict(Counter(r.offset_method for r in rs))}; label shift ms "
+                  f"min/median/max {sh.min():+.0f}/{np.median(sh):+.0f}/{sh.max():+.0f}")
     if any(r.subset for r in recs):
         print("subset/split counts:", dict(sorted(Counter(f"{r.subset}/{r.split}"
                                                            for r in recs).items())))

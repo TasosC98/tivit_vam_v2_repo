@@ -139,9 +139,10 @@ def test_audit_v0316_offsets_and_human_labels(sky, tmp_path, capsys):
             w.writerow([i, h, 2 if i == 1 else fi])          # one finger differs (a tier-A note)
     with open(sky / "metadata/videos.csv", "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["path", "view", "video_offset_s", "method"])
-        w.writerow(["data/P01/technique1/scale_c/r1/top.mp4", "top", "0.2", "audio"])
-        w.writerow(["data/P03/graded/clementi/r1/top.mp4", "top", "", ""])   # not measured
+        w.writerow(["release_path", "view", "video_offset_s", "method"])   # as in v0.3.16
+        w.writerow(["data/P01/technique1/scale_c/r1/top.mp4", "Top", "0.2", "audio"])
+        w.writerow(["data/P01/technique1/scale_c/r1/left.mp4", "Left", "0.9", "audio"])
+        w.writerow(["data/P03/graded/clementi/r1/top.mp4", "Top", "", ""])   # not measured
     out = tmp_path / "out16"
     A.main(["--root", str(sky), "--out", str(out), "--workers", "1", "--no_ffprobe"])
     text = capsys.readouterr().out

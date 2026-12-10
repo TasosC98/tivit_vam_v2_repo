@@ -428,7 +428,8 @@ def load_videos(root: Path) -> Tuple[Dict[str, Dict[str, Tuple[Optional[float], 
         k = _key(r.get(pc, "")) if pc else ""
         folder, name = k.rsplit("/", 1) if k.lower().endswith(".mp4") else (k, "")
         view = (r.get(vc) or "").strip() if vc else ""
-        view = view or (name[:-4] if name else "?")
+        # v0.3.16 writes 'Top', 'Left', 'Right', 'RightLow'; keys here are file stems
+        view = (view or (name[:-4] if name else "?")).lower().replace("rightlow", "right_low")
         raw = (r.get(oc) or "").strip() if oc else ""
         try:
             off = float(raw) if raw else None
@@ -586,10 +587,20 @@ def report(root: Path, rows: List[Dict], extras: List[Dict], takes: List[Dict],
         print("takes (whole recordings): session, takes, R125 on (min/med/max)")
         for s in sorted(by_t):
             print(f"  {s:8} {len(by_t[s]):4d}  {_q([t.get('R125_on') for t in by_t[s]])}")
-    quant = sorted(s for s in by_s if any((r.get("R125_on") or 0) > 0.9 for r in by_s[s]))
+    # a session is quantised when most of its clips are; one clip can sit on the grid by
+    # itself (an exercise played to a metronome at 120 bpm puts sixteenths 125 ms apart)
+    quant, single = [], []
+    for s in sorted(by_s):
+        hi = [r for r in by_s[s] if (r.get("R125_on") or 0) > 0.9]
+        if by_s[s] and len(hi) > 0.5 * len(by_s[s]):
+            quant.append(s)
+        else:
+            single += [f"{r['clip']} ({r['R125_on']:.2f}, {r['notes']} notes)" for r in hi]
     print("VERDICT quantisation:", ("onsets on a 125 ms grid in sessions " + ", ".join(quant) +
                                     " -> re-download those MIDI before any onset scoring") if quant
           else "no session has onsets on a 125 ms grid")
+    if single:
+        print("  single clips with R125 > 0.9 in played sessions (look at them):", "; ".join(single))
 
     print("\n=== 4. fingering ===")
     auto = [(r, e["auto"]) for r, e in zip(rows, extras) if "auto" in e]

@@ -26,6 +26,11 @@ Two dataset layouts are supported, selected by ``data.format`` in the config:
   MIDI stem, the name V2N's released predictions use). See ``load_recordings_r3``
   for the box geometry; valid is held out from train by recording DATE (the
   release keeps train and test apart by date).
+
+* ``skypiano`` -- SKY-Piano v0.3.16+ (``metadata/performances.csv`` +
+  ``metadata/videos.csv``): one performance clip per recording, split by player,
+  labels moved onto the video's clock by each clip's ``video_offset_s``, corners
+  per camera set-up (session x player). See ``load_recordings_skypiano``.
 """
 from __future__ import annotations
 
@@ -36,7 +41,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Sequence
+from typing import Any, Dict, Iterable, List, Mapping, Sequence, Tuple
 
 import numpy as np
 
@@ -54,8 +59,14 @@ class Recording:
     video_filename: str = ""
     label_filename: str = ""
     # R3 only: subset ("r3s" / "r3x", reported separately) and session name.
+    # SKY-Piano: subset = player ("P04"; evaluate prints a mean per player), session =
+    # camera set-up "<session>_P<id>" (one set of keyboard corners each).
     subset: str = ""
     session: str = ""
+    # Seconds ADDED to every label time when the labels are read (SKY-Piano: the MIDI
+    # runs on its own clock, label time on the video = MIDI time - video_offset_s).
+    label_shift: float = 0.0
+    offset_method: str = ""      # SKY-Piano: how video_offset_s was measured
 
     def video_path(self, root: Path, video_dir: str, ext: str) -> Path:
         name = self.video_filename or f"{self.record_time}{ext}"
@@ -328,10 +339,10 @@ def load_recordings_r3(
 
 
 def load_r3_corners(path: str | Path) -> Dict[str, np.ndarray]:
-    """Annotated R3 keyboard corners (scripts/corner_tool.html -> JSON).
+    """Annotated keyboard corners (scripts/corner_tool.html -> JSON), R3 or SKY-Piano.
 
-    ``{"format": "r3_corners_v1", "corners": {session: [[x, y] x 4]}}``, points
-    [A0 back, C8 back, C8 front, A0 front] in native frame pixels. A relative
+    ``{"format": "r3_corners_v1" | "corners_v1", "corners": {session: [[x, y] x 4]}}``,
+    points [A0 back, C8 back, C8 front, A0 front] in native frame pixels. A relative
     path is looked up from the working directory, then from vision_transcription/.
     """
     p = Path(path)
@@ -339,8 +350,8 @@ def load_r3_corners(path: str | Path) -> Dict[str, np.ndarray]:
         p = Path(__file__).resolve().parents[1] / p
     with open(p, "r", encoding="utf-8") as f:
         data = json.load(f)
-    if data.get("format") != "r3_corners_v1":
-        raise ValueError(f"{p}: not an r3_corners_v1 file")
+    if data.get("format") not in ("r3_corners_v1", "corners_v1"):
+        raise ValueError(f"{p}: not a corners file (r3_corners_v1 / corners_v1)")
     out = {}
     for session, pts in data["corners"].items():
         a = np.asarray(pts, dtype=np.float32)
@@ -350,11 +361,137 @@ def load_r3_corners(path: str | Path) -> Dict[str, np.ndarray]:
     return out
 
 
-def recordings_from_cfg(cfg: Dict[str, Any]) -> List[Recording]:
-    """Load recordings for the active dataset, dispatching on ``data.format``."""
+# ---------------------------------------------------------------------- SKY-Piano
+# Top view per session (checked by eye on every player, 2026-11-18 / 2026-12-09):
+# 220819 and 240523 the usual view (A0 at the image's left), 240828 turned by 180 deg
+# (player above, A0 at the right). 221112 has no keyboard view (no top.mp4 in v0.3.16).
+# The corners files already hold [A0 back, C8 back, C8 front, A0 front], so the warp
+# does not need this; the corner detector and tool do.
+SKY_ORIENTATIONS: Dict[str, str] = {"220819": "normal", "240523": "normal", "240828": "rot180"}
+SKY_SESSIONS = tuple(SKY_ORIENTATIONS)
+
+
+def sky_session_key(s: Any) -> str:
+    """'2024-08-28', '20240828', 240828 -> '240828'."""
+    d = re.sub(r"\D", "", str(s))
+    return d[-6:] if len(d) >= 6 else str(s).strip()
+
+
+def sky_group(session: Any, participant: Any) -> str:
+    """Camera set-up = session x player ('240828_P04'): one set of keyboard corners each
+    (in 220819 the keyboard sits 10-25 px differently from player to player)."""
+    return f"{sky_session_key(session)}_P{int(participant):02d}"
+
+
+def load_recordings_skypiano(
+    root: str | Path,
+    *,
+    splits: Mapping[str, Iterable[int]],
+    sessions: Iterable[str] = SKY_SESSIONS,
+    require_offset: bool = True,
+    corners: Mapping[str, Any] | None = None,
+    report: Dict[str, int] | None = None,
+) -> List[Recording]:
+    """SKY-Piano v0.3.16+ (Bae et al., ISMIR 2026): one Recording per performance clip.
+
+    ``metadata/performances.csv`` lists the performances (``path`` = the clip folder,
+    with ``top.mp4`` and ``midi.mid``; the 240523 free pieces are whole takes),
+    ``metadata/videos.csv`` the video clips with ``video_offset_s``: "MIDI time = clip
+    time + video_offset_s" (the MIDI time shown by the clip's first frame), empty where
+    no measurement held. The labels are put on the video's clock with
+    ``label_shift = -video_offset_s``.
+
+    ``splits``: {split: [participant ids]}, by player (no player in two splits). Clips
+    are left out -- and counted in ``report`` -- when their session is not in
+    ``sessions``, their player is in no split, they have no top video, or (with
+    ``require_offset``) their offset was not measured. ``corners``: {camera set-up
+    (``sky_group``): 4 points}; every set-up used must then have corners. Without a
+    corners file the corners are NaN, which the warp refuses (``check_data`` and the
+    corner export work, a cache build or training does not).
+    """
+    import csv
+
+    root = Path(root)
+    perf_p, vid_p = root / "metadata" / "performances.csv", root / "metadata" / "videos.csv"
+    for p in (perf_p, vid_p):
+        if not p.exists():
+            raise FileNotFoundError(f"SKY-Piano: {p} not found (videos.csv needs release v0.3.16+)")
+    player_split: Dict[int, str] = {}
+    for split, ids in splits.items():
+        for i in ids:
+            if int(i) in player_split:
+                raise ValueError(f"SKY-Piano: player {i} is in two splits "
+                                 f"({player_split[int(i)]}, {split})")
+            player_split[int(i)] = split
+    offsets: Dict[str, Tuple[float | None, str]] = {}
+    with open(vid_p, encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            if (r.get("view") or "").strip().lower() != "top":
+                continue
+            folder = (r.get("release_path") or r.get("path") or "").strip().strip("/").rsplit("/", 1)[0]
+            raw = (r.get("video_offset_s") or "").strip()
+            offsets[folder] = (float(raw) if raw else None, (r.get("method") or "").strip())
+    keep = {sky_session_key(s) for s in sessions}
+    rep: Dict[str, int] = defaultdict(int)
+    recs: List[Recording] = []
+    names: set = set()
+    no_corners: set = set()
+    with open(perf_p, encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    for row in rows:
+        folder = row["path"].strip().strip("/")
+        session, pid = sky_session_key(row["session"]), int(row["participant_id"])
+        split = player_split.get(pid)
+        if session not in keep:
+            rep["session not used"] += 1
+        elif split is None:
+            rep["player in no split"] += 1
+        elif folder not in offsets:
+            rep["no top video"] += 1
+        elif offsets[folder][0] is None and require_offset:
+            rep[f"{split}: video_offset_s not measured"] += 1
+        else:
+            group = sky_group(session, pid)
+            if corners is not None and group not in corners:
+                no_corners.add(group)
+                continue
+            c = (np.asarray(corners[group], dtype=np.float32) if corners is not None
+                 else np.full((4, 2), np.nan, dtype=np.float32))
+            name = f"P{pid:02d}_{row['task']}_{row['piece_id']}_r{row['round']}"
+            if name in names:
+                raise ValueError(f"SKY-Piano: two performances named {name}")
+            names.add(name)
+            off, method = offsets[folder]
+            recs.append(Recording(
+                record_time=name, split=split, corners=c, piece=row["piece_id"],
+                performer=f"P{pid:02d}", video_filename=f"{folder}/top.mp4",
+                label_filename=f"{folder}/midi.mid", subset=f"P{pid:02d}", session=group,
+                label_shift=-float(off or 0.0), offset_method=method or "unmeasured"))
+            rep[f"{split}: used"] += 1
+    if no_corners:
+        raise KeyError(f"SKY-Piano: {len(no_corners)} camera set-up(s) have no corners "
+                       f"(data.sky_corners): {sorted(no_corners)}")
+    if report is not None:
+        report.update(rep)
+    return recs
+
+
+def recordings_from_cfg(cfg: Dict[str, Any], report: Dict[str, int] | None = None) -> List[Recording]:
+    """Load recordings for the active dataset, dispatching on ``data.format``.
+
+    ``report`` (SKY-Piano): filled with how many clips were used / left out and why."""
     d = cfg["data"]
     root = Path(d["root"])
     fmt = d.get("format", "pianovam")
+    if fmt == "skypiano":
+        return load_recordings_skypiano(
+            root,
+            splits=d["sky_splits"],
+            sessions=d.get("sky_sessions") or SKY_SESSIONS,
+            require_offset=d.get("sky_require_offset", True),
+            corners=load_r3_corners(d["sky_corners"]) if d.get("sky_corners") else None,
+            report=report,
+        )
     if fmt == "r3":
         return load_recordings_r3(
             root,

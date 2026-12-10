@@ -75,7 +75,7 @@ def read_midi(path: str | Path) -> List[Note]:
 
 
 # dataset formats whose labels are MIDI files (named per recording by the loader)
-MIDI_LABEL_FORMATS = ("pianoyt", "r3")
+MIDI_LABEL_FORMATS = ("pianoyt", "r3", "skypiano")
 
 
 def reference_path(rec, cfg: Dict[str, Any]) -> Path:
@@ -116,6 +116,7 @@ def shift_notes(notes: List[Note], seconds: float) -> List[Note]:
 def read_reference(rec, cfg: Dict[str, Any]) -> List[Note]:
     """Read a recording's ground-truth notes (TSV for PianoVAM, MIDI for PianoYT/R3).
 
+    A recording's own ``label_shift`` (SKY-Piano: -video_offset_s) is applied first.
     If ``data.label_offsets`` names a JSON of per-recording time shifts (e.g.
     audio-derived PianoYT labels that are out of sync with the picture), the
     recording's shift is applied here, so training, evaluation and the preview
@@ -126,6 +127,11 @@ def read_reference(rec, cfg: Dict[str, Any]) -> List[Note]:
         notes = read_midi(path)
     else:
         notes = read_tsv(path, cfg["labels"]["offset_field"])
+    # SKY-Piano: the MIDI runs on its own clock; the loader gives each clip the shift
+    # that puts it on the video's (-video_offset_s). Notes before the video are dropped.
+    shift = float(getattr(rec, "label_shift", 0.0) or 0.0)
+    if shift:
+        notes = shift_notes(notes, shift)
     offsets_path = cfg["data"].get("label_offsets")
     if offsets_path:
         notes = shift_notes(notes, load_label_offsets(offsets_path).get(rec.record_time, 0.0))

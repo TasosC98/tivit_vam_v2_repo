@@ -1,0 +1,58 @@
+# SKY-Piano with the paper-1 recipe (run "sky_full" = KeyWise from scratch on SKY).
+#
+# SKY-Piano v0.3.16 (Bae et al., ISMIR 2026; Hugging Face SKY-Piano/SKY-Piano, gated,
+# CC BY-NC-ND 4.0 + research permission): Yamaha Disklavier DC7X ENPRO MIDI, overhead
+# video top.mp4 (1920x1080 H.264; 30 fps in 220819, 59.94 in 240523 / 240828), fingering
+# from motion capture. Runbook and every fact used here: SKY.md.
+#
+# Everything below the data block is vam_full.yaml (the paper's KeyWise recipe): same
+# model, warp, labels, augmentation, schedule, epochs, checkpoint choice and decoding at
+# 720p (the SKY keyboard spans ~1430-1660 of 1920 px, i.e. ~950-1100 px at 720p,
+# PianoVAM's ~1150). tests/test_sky.py fails if this ever drifts.
+#
+# Data, decided by the user on 2026-12-10 before any SKY result (SKY.md, section 1):
+#   * release v0.3.16, downloaded with `sky_release download` (only what KeyWise needs);
+#   * split BY PLAYER: test P04 P06 P07 (with the 3 human-fingered pieces), valid P03,
+#     train P01 P02 P05 P08 P09; session 221112 not used (no keyboard view);
+#   * labels on the video's clock: label time = MIDI time - video_offset_s (per clip,
+#     metadata/videos.csv); the 29 clips whose offset was not measured are left out (all
+#     of them train players);
+#   * keyboard corners per camera set-up (session x player): data.sky_corners, set in
+#     phase C (automatic detection, checked by hand, `corners.py refine`). Until then the
+#     corners are NaN and the warp refuses to run (check_data works).
+#
+#   1. check the data:   python -m pianovam_vision.check_data --config configs/sky.yaml
+#   2. build the cache:  CONFIGS=configs/sky.yaml GB_PER_CACHE=30 bash scripts/build_caches.sh 4
+#   3. train:            CONFIG=configs/sky.yaml bash scripts/run_experiment.sh sky_full tiled
+base: vam_full.yaml
+
+profiles:
+  dib:
+    overrides:
+      data.root: /raid_storage/data_achatzigiannis/Sky_piano_v0316
+      data.strip_cache: /raid_storage/data_achatzigiannis/strip_cache/sky_w1408_h112_dh720
+
+data:
+  format: skypiano
+  root: /raid_storage/data_achatzigiannis/Sky_piano_v0316
+  metadata: metadata/performances.csv      # check_data looks for it; the loader reads metadata/
+  strip_cache: ""
+  # OpenCV, front to back (video.SequentialWarpedVideo), as for R3: same frames as decord,
+  # little memory (the server has ~10 GB free).
+  cache_reader: cv2
+  video_dir: ""                            # the loader gives each clip's path below root
+  midi_dir: ""
+  sky_sessions: ["220819", "240523", "240828"]
+  sky_splits:
+    train: [1, 2, 5, 8, 9]
+    valid: [3]
+    test: [4, 6, 7]
+  sky_require_offset: true
+  sky_corners: null                        # phase C: configs/sky_corners.json
+  train_splits: [train]
+  valid_splits: [valid]
+  test_splits: [test]
+  exclude_records: []
+
+train:
+  out_dir: runs/sky_full

@@ -110,6 +110,39 @@ Fetched: only `sky_release.KEYWISE_FILES` (card, metadata, top.mp4, MIDI, finger
 ~4.2 GB) into `/raid_storage/data_achatzigiannis/Sky_piano_v0316`, checked file by file
 against the release. The v0.3.5 copy stays as it is and is not used for any score.
 
+### v0.3.16 checked (audit + local checks on the PC, 2026-12-10)
+
+* MIDI of 240828 now played timing (R125 median 0.11, as 2022). The one clip at 0.92
+  (`P04/technique2/octave_repeat_moderate/r1`, 32 notes) is repeated octaves in a steady
+  rhythm, not quantisation. Restrikes 0, chords sharing an onset 10 %.
+* top.mp4: same lengths and fps as v0.3.5; files ~30 % smaller (P01-P09 5.6 -> 4.0 GB,
+  2.2-4.3 Mbit/s) but **as sharp at 1:1** (old/new frames of P02, P04, P08 compared)
+  and **the mosaic is gone** (it covered keys in the old P02 frame).
+* `video_offset_s` (top view; `videos.csv` columns `release_path, view, video_offset_s,
+  method`, views `Top/Left/Right/RightLow`): **240828 all 558 measured, -0.37 ... -0.08 s,
+  median ~ -0.135 s** (so on the video every note comes ~135 ms LATER than in the MIDI;
+  method `audio` 414, `model` 144); 220819 median ~0 (-0.21 ... +0.08), 240523 median 0.02
+  (one take +1.34 s). **29 clips not measured, all of train players** (220819 28, 240523 1)
+  -> left out (`sky_require_offset`). Valid and test: every clip measured.
+* Sign checked without labels or models (key motion in the video vs the MIDI onsets, the 3
+  human-fingered pieces): motion lines up at a NEGATIVE offset near the card's in all three
+  (P04 -0.133 vs card -0.102; P06 -0.200 vs -0.131; P07 -0.066 vs -0.112), offset 0 and
+  the opposite sign fit clearly worse -> the card's rule "MIDI time = clip time + offset"
+  holds. But with the card's offsets the key motion peaks at +1..+2 frames (P04), +4..+5
+  (P06), -3..-4 (P07) around the note-on: a spread of ~130 ms that may mean per-clip
+  offset errors of ~50-80 ms (crude measure: rough keyboard ends, hands' own motion).
+  -> phase D checks every clip with the landmarks (`hands.alignment_curve`) before any
+  50 ms score is trusted.
+* Automatic vs human fingering (2,269 notes of the 3 test pieces, same notes and order):
+  hand 99.7 %; hand + finger **tier A 88.0 %, tier B 53.8 %, tier C 59.0 %** (A+B 81.3 %,
+  all 79.4 %; per piece 86.7 / 74.8 / 77.9 %). 419 of 447 finger disagreements are one
+  finger apart. Even at confidence >= 0.99 (54 % of notes) only 90.6 %: the card's "94.5 %
+  strict precision at 94 % coverage" is not reproduced with these files. -> the automatic
+  finger labels are a noisy reference; hands are reliable. These human labels are in
+  TEST, so they are not used to choose anything (e.g. which tiers count as labels):
+  tiers A+B stay the pre-declared labels and every finger result is also given per tier
+  (A, B, C) and on the human labels.
+
 ### Decisions (user, 2026-12-10, before any SKY result)
 
 * Data: v0.3.16 (`Sky_piano_v0316`).
@@ -143,6 +176,22 @@ ends, and polishes with the black-key / white-key-gap fit of `corners.py refine`
 labels). The tool then shows, per picture, the detector's first guess (dashed), its
 refined corners (the start, solid) and how sure it is (black keys found, fit error), so
 the pictures that need a human look come first.
+
+**First experiment = SKE3** (after C and D): the paper's PianoVAM checkpoints
+(`runs/vam_full_s2`, `_s3`) zero-shot on SKY, evaluation only (no training, ~1 GPU hour):
+it runs the whole chain (corners, cache, labels with offsets, scoring) on a known model.
+Checks before any number is trusted, fixed now:
+1. corners: per-octave check of every camera set-up (the R3 lesson: a one-key shift is
+   invisible to `check_alignment`); after SKE3, `offset_scan` must find best key shift 0
+   on every clip (else the corners are wrong, not the model);
+2. sync: card offsets are the labels; phase D measures each clip's lag with the landmarks;
+   clips more than 2 frames (33 ms) from the card are listed and the results are given with
+   and without them (never removed silently); 50 and 100 ms are always both reported;
+3. no choice on test: checkpoints, thresholds and any calibration from valid (P03) only;
+   all seeds reported;
+4. one job at a time on the server (training never next to an evaluation).
+Then the trainings: SKE4 (fine-tune from vam_full_s2/s3, expected best with ~80 min of
+training video), SKE1 (from scratch, 3 seeds), R3 zero-shot (SKR3), hands.
 
 Hand code with mixed fps: `hands.project_skeleton` maps label frame k to native frame
 `round(k * native_fps / fps)` with ONE `hands.native_fps` per config (60 for PianoVAM).
@@ -183,7 +232,21 @@ tail -f logs/sky_download.log                           # until "VERDICT: ... do
 mkdir -p results/sky_audit_v0316
 python -m pianovam_vision.sky_audit --root $R16 --out results/sky_audit_v0316 --workers 8 \
     > results/sky_audit_v0316/audit.txt 2>&1; cat results/sky_audit_v0316/audit.txt
+
+# B. the loader on the real data (no GPU): counts per split, clips left out and why,
+#    label shifts per split; corners "NOT SET" until phase C. Whole test suite first.
+python -m pytest tests -q
+python -m pianovam_vision.check_data --config configs/sky.yaml
 ```
+
+Phase B code (`data.format: skypiano`): `metadata.load_recordings_skypiano` (one
+`Recording` per performance clip, named `P04_graded_clementi_op36_no1_r1`; split by player;
+`subset` = player, so `evaluate` prints a mean per player; `session` = camera set-up
+`240828_P04`; `label_shift = -video_offset_s`; clips without a top video or without a
+measured offset left out and counted), `labels.read_reference` applies `label_shift`
+(notes before the video are dropped; evaluate / calibrate already drop notes after its
+end), `keyboard.perspective_matrix` refuses missing (NaN) corners, `check_data` prints the
+SKY split, `configs/sky.yaml` (= vam_full + data block, 720p), `tests/test_sky.py`.
 
 ## 4. Results
 
