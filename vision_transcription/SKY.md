@@ -347,4 +347,35 @@ SKY split, `configs/sky.yaml` (= vam_full + data block, 720p), `tests/test_sky.p
 
 ## 4. Results
 
-(after the runs)
+### SKE3: PianoVAM checkpoints zero-shot on SKY (2026-12-10)
+
+Test = P04 P06 P07 (332 clips, 36,683 notes). Both seeds reported; F1 / P / R in %, mean
+over recordings; a = PianoVAM's thresholds, b = thresholds from SKY valid (P03), c = b +
+one onset time shift from SKY valid (`TIMING=1`). b and c use the same model outputs.
+
+| variant | seed | thresholds (onset / frame) | time shift | On@50 | On@100 | P@50 | R@50 | Frame | predicted notes |
+|---|---|---|---|---|---|---|---|---|---|
+| SKE3a | s2 | 0.90 / 0.70 (PianoVAM) | -- | 4.3 | 4.9 | 33.7 | 2.4 | 6.5 | 1,510 |
+| SKE3a | s3 | PianoVAM | -- | 1.5 | 2.3 | 14.1 | 0.9 | 4.2 | 847 |
+| SKE3b | s2 | 0.70 / 0.70 | -- | 9.6 | 11.8 | 34.7 | 6.3 | 12.6 | 5,367 |
+| SKE3b | s3 | 0.20 / 0.30 | -- | 5.5 | 8.5 | 12.2 | 4.2 | 12.4 | 10,223 |
+| SKE3c | s2 | 0.70 / 0.70 | 0 ms (black keys -10) | 10.3 | 11.9 | 36.6 | 6.7 | 12.4 | 5,367 |
+| SKE3c | s3 | 0.20 / 0.30 | -30 ms | 6.7 | 9.8 | 14.6 | 5.2 | 12.1 | 10,223 |
+
+Mean of the two seeds, On@50: a 2.9, b 7.5, c 8.5 (PianoVAM test with the same
+checkpoints: ~95). The PianoVAM model does not transfer to SKY: it misses 93-99 % of the
+notes and most of what it predicts is wrong, also with SKY's own thresholds -- as for R3
+(R3E3a/b, On@50 1.4 / 2.9 on R3s). Timing is not the cause: the time shift tuned on valid
+gains 0.7 / 1.2 points.
+
+Chain checks (`offset_scan` on the SKE3b test outputs, report only):
+* time: best lag median 0 ms (s2) / +20 ms (s3) per player; drift first-vs-last third
+  ~0 (P07 -20 / +30 ms); 0 / 3-4 / 7-9 clips per player moved >= 100 ms. With the shift
+  of SKE3c this agrees with the card's offsets to within one frame.
+* keyboard: mirrored keyboard F1 2.1-2.6 vs 5-11 as read -> orientation right; best pitch
+  shift 0 on 253/332 (s2) and 185/332 (s3) clips, the others split evenly between -1 and
+  +1 within every player (= camera set-up): no consistent one-key error. The check
+  "best key shift 0 on every clip" (section 2, check 1) is NOT met clip by clip, but at
+  F1 ~10 % it cannot be: a +-1 key shift wins by chance on scales. The corners were
+  checked geometrically (gate 2, phase D2); the key-shift check is repeated on the first
+  SKY-trained model (SKE4), where it means something.
