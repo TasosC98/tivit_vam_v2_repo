@@ -441,8 +441,8 @@ On@50. `SKE4_vs_SKE1` (seeds 2-3 vs 2-3, 332 clips): SKE1 better by 7.1 points @
 * SKR3b `offset_scan`: best pitch shift 0; best lag median -60 to -100 ms (R3 model late
   by 2-3 frames), F1 at the best per-clip lag 54-62 (an upper bound: one lag per clip) ->
   the R3 models transfer far better than PianoVAM's once timing is fixed (On@100 39-50 vs
-  2-12 for SKE3), as PianoVAM -> R3 / PianoYT in paper 1 (E3c). SKR3c (valid-tuned shift)
-  is queued.
+  2-12 for SKE3), as PianoVAM -> R3 / PianoYT in paper 1 (E3c). SKR3c (valid-tuned shift):
+  results below.
 
 **Why seed 1 fails (analysis 2026-12-11; nothing here changes a reported number).**
 1. Its thresholds: target `full_f1` on P03 chose onset 0.90 over 0.80 for +1.9 points of
@@ -490,8 +490,53 @@ post-hoc, every choice still on valid):**
 * SKE1ens / SKE4ens: seed ensembles = the frame-by-frame mean of all runs' saved outputs
   (`ensemble_rolls`, no training), thresholds from P03; jobs in `jobs_sky.txt` part 4.
 * SKR3c: SKR3b + one valid-tuned time shift (grid +-0.20 s), as SKE3c.
+* SKE1ens23 (added 2026-12-11 evening, after the ensemble results below): the SKE1
+  ensemble of seeds 2 + 3 only, for ONE use: the matched comparison with SKE4ens (seeds
+  2 + 3). The pairing rule "run k vs run k, seeds 2 and 3" was fixed before any result
+  (SKE4_vs_SKE1, as R3E4 vs R3E1) because PianoVAM run 1 is lost; seed 1 is left out by
+  that rule, not for its score. SKE1ens (all three seeds) stays THE SKE1 ensemble result.
 * Proposed, waiting for the user: leave-one-player-out over the five 240828 players (the
   protocol the SKY authors recommend; every model trains on three players of the test
   camera, chooses on a fourth, tests on the fifth); V2N on our split; robustness variants
   from the literature (grayscale input, random erasing, weight averaging) tried only
   inside that design and chosen on validation.
+
+### Post-hoc variants: results (runner, 2026-12-11 16:47 -> 16:54, all 11 jobs done)
+
+Same test set and metrics (mean over the 332 clips, %); thresholds and SKR3c's shift
+chosen on P03. No model was trained or changed: the ensembles average saved outputs,
+SKR3c re-decodes SKR3b's outputs. `--verify` OK for both ensembles (the 116 valid and 332
+test averaged rolls unchanged after the evaluation: it read them, no model ran).
+
+| variant | runs | thresholds (P03) | shift (P03) | On@50 | On@100 | P@50 | R@50 | P04 | P06 | P07 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| SKE1ens | s1 + s2 + s3 | 0.80 / 0.50 | -- | 68.1 | 70.2 | 90.0 | 59.9 | 76.5 | 65.3 | 62.4 |
+| SKE4ens | s2 + s3 | 0.80 / 0.60 | -- | **81.5** | **86.0** | 88.9 | 76.7 | 82.5 | 79.9 | 82.0 |
+| SKR3c | s1 | 0.05 / 0.90 | -100 ms (black keys -20) | 48.3 | 63.9 | 52.8 | 46.1 | 42.5 | 51.3 | 51.2 |
+| SKR3c | s2 | 0.05 / 0.90 | -130 ms (black keys -10) | 56.7 | 62.6 | 65.4 | 52.4 | 53.8 | 58.6 | 58.0 |
+| SKR3c | s3 | 0.05 / 0.90 | -130 ms | 54.7 | 63.2 | 69.7 | 46.5 | 50.0 | 57.3 | 56.9 |
+
+(Per-player columns = On@50. SKR3c onset timing = centroid, chosen with the shift.)
+
+* **SKE1ens = no gain.** vs its three runs (`SKE1ens_vs_SKE1`, run mean 67.9): @50 +0.1
+  [CI -0.8, +1.0] and @100 -0.4 [-1.3, +0.5], **not significant**; frame -0.5, not
+  significant; only onset+offset @50 +1.3 [+0.5, +2.1]. Seed 1's low probabilities on P06 /
+  P07 pull the mean down there (R 60 %, P 90 %): averaging does not repair a weak member.
+* **SKE4ens = best SKY result so far** (81.5 / 86.0, players 80-83), above both its runs
+  (68.7, 72.0). The cause is mostly the threshold: on the averaged outputs P03 chose onset
+  0.80, not 0.90, and at 0.80 the two runs alone reach 80.5 / 82.2 on test (diagnostic
+  table above). So the ensemble's own gain is small; what it fixed is the threshold choice.
+* `SKE4ens_vs_SKE1ens`: +13.4 @50 [+11.8, +15.0], +15.8 @100, frame +15.3, all p < 0.001
+  after Holm. **Not a fair fine-tune-vs-scratch test**: SKE1ens holds seed 1, SKE4 cannot
+  (PianoVAM run 1 lost). The matched test (seeds 2 + 3 vs 2 + 3) = SKE1ens23, queued.
+* **SKR3c: the R3 models transfer once timing is fixed.** The shift chosen on P03 (-100 /
+  -130 ms: the R3 models are 3-4 frames late on SKY) lifts On@50 from 6.5-14.9 (SKR3b) to
+  48.3-56.7 and On@100 from 39-50 to 63-64; PianoVAM's models stay at 7-10 (SKE3c). The
+  onset threshold is the LOWEST grid value (0.05) for all three seeds: the R3 models are
+  under-confident on SKY, a lower optimum is possible but was not searched (it would be one
+  more post-hoc choice).
+* Literature context (not head-to-head: other target datasets): V2N's cross-dataset onset
+  F1 is 1-6 % with a fixed threshold and no shift (its Table 4); PPAN R3 -> PianoYT
+  zero-shot 40 @100. Ours, R3 -> SKY: 11-21 @100 with R3's own thresholds (SKR3a, the
+  strict zero-shot), 39-50 with thresholds from SKY valid (SKR3b), 63-64 with thresholds +
+  one shift from SKY valid (SKR3c).

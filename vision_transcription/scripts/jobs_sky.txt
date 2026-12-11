@@ -61,6 +61,16 @@ eval   SKR3c_s1  configs/r3c.yaml  runs/r3c_full/best.pt     full_f1  data=confi
 eval   SKR3c_s2  configs/r3c.yaml  runs/r3c_full_s2/best.pt  full_f1  data=configs/sky.yaml ov=keyboard.decode_height=720 rolls=SKR3b_s2 timing=-0.20:0.20:0.01
 eval   SKR3c_s3  configs/r3c.yaml  runs/r3c_full_s3/best.pt  full_f1  data=configs/sky.yaml ov=keyboard.decode_height=720 rolls=SKR3b_s3 timing=-0.20:0.20:0.01
 #
+# ---- notes, part 5: added 2026-12-11 evening AFTER the part-4 results (SKY.md section 4).
+# SKE4ens (seeds 2+3) vs SKE1ens (seeds 1+2+3) is not matched. SKE1ens23 = the SKE1 ensemble
+# of seeds 2+3, by the pairing rule fixed BEFORE any result (run k vs run k, seeds 2 and 3,
+# as SKE4_vs_SKE1: PianoVAM run 1 is lost). Used ONLY for this matched comparison;
+# SKE1ens (all three seeds) stays the SKE1 ensemble result.
+cmd    SKE1ens23_rolls  results/SKE1ens23_sky_full_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKE1ens23_sky_full --members SKE1s2_sky_full,SKE1s3_sky_full
+eval   SKE1ens23_sky_full  configs/sky.yaml  runs/sky_full_s2/best.pt  full_f1
+cmd    SKE1ens23_check  results/SKE1ens23_sky_full_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKE1ens23_sky_full
+cmd    SKE4ens_vs_SKE1ens23  results/SKE4ens_vs_SKE1ens23_sky.txt  python paper/compare_runs.py --results results --a SKE4ens_sky_finetune --b SKE1ens23_sky_full
+#
 # ---- optional (decided at gate 4; uncomment to add -- the runner reads this file again
 # before every job, so they can be added while it runs). Paper-1 ablations on SKY:
 # SKA1 = one global strip model (no tiles), SKE7 = KeyWise + velocity head (named variants).
