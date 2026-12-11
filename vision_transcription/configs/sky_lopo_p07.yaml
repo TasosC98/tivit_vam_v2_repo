@@ -1,0 +1,17 @@
+# SKY-Piano leave-one-player-out (LOPO), fold P07: test P07, valid P03, train the other
+# seven players. Decided by the user on 2026-12-11, before any LOPO result (SKY.md, section 1):
+# the five professionals of the 240828 camera (P03-P07, the five folds of the SKY paper's
+# leave-one-pianist-out study) are each the test player once; the valid player is the next
+# one (P03 -> P04 -> ... -> P07 -> P03), so each is also valid once, from the test player's
+# camera. Everything else = configs/sky.yaml (KeyWise's SKY recipe, corners, cache, labels);
+# tests/test_sky_lopo.py fails if anything else differs.
+base: sky.yaml
+
+data:
+  sky_splits:
+    train: [1, 2, 4, 5, 6, 8, 9]
+    valid: [3]
+    test: [7]
+
+train:
+  out_dir: runs/lopo_p07

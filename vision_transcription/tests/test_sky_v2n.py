@@ -113,6 +113,38 @@ def test_build_refusals(tmp_path, monkeypatch):
         build(CFG, tmp_path / "v2n_sky", ov)
 
 
+def test_by_player_folder_has_the_same_input_with_players_as_splits(tmp_path, monkeypatch):
+    """Leave-one-player-out: one folder for every fold, V2N's split = the player; videos,
+    corners and labels identical to the folder of our split (whose crops were checked)."""
+    from test_sky import _tree
+
+    root = _tree(tmp_path, notes=((1.5, 60), (2.2, 64)))   # late enough for P08's 1.338 s offset
+    for d in root.glob("data/**/midi.mid"):
+        (d.parent / "top.mp4").write_bytes(b"video")
+    monkeypatch.setattr(sky_v2n, "_link", lambda src, dst: shutil.copyfile(src, dst))
+    ov = [f"data.root={root.as_posix()}"]
+    a, b = tmp_path / "v2n_sky", tmp_path / "v2n_sky_lopo"
+    build(CFG, a, ov)
+    man = build(CFG, b, ov, by_player=True)
+    assert man["split_by"] == "player" and man["train_left_out_no_notes"] == []
+    assert man["clips"] == {"P01": 1, "P03": 1, "P04": 1, "P05": 1, "P08": 2}
+    meta = json.loads((b / "metadata.json").read_text(encoding="utf-8"))
+    assert {m["record_time"]: m["split"] for m in meta.values()}["P04_graded_clementi_op36_no1_r1"] == "P04"
+    assert check(CFG, b, ov)
+    monkeypatch.setattr(sky_v2n, "_video_id", lambda p: Path(p).read_bytes())   # copies, not links
+    assert sky_v2n.same(a, b)
+    # a changed corner or label is found
+    tsv = b / "TSV" / "P03_graded_bach_minuet_g_r1.tsv"
+    tsv.write_text(tsv.read_text(encoding="utf-8").replace("\t60\t", "\t61\t"), encoding="utf-8")
+    assert not sky_v2n.same(a, b)
+
+
+def test_by_player_build_stops_on_a_clip_without_notes(tmp_path, monkeypatch):
+    root, ov = _sky(tmp_path, monkeypatch)       # P08_free_240523_T9_P1_t1: all notes before the video
+    with pytest.raises(SystemExit, match="P08_free_240523_T9_P1_t1 \\(P08\\) has no note"):
+        build(CFG, tmp_path / "v2n_sky_lopo", ov, by_player=True)
+
+
 def test_collect_needs_every_test_clip(tmp_path, monkeypatch):
     root, ov = _sky(tmp_path, monkeypatch)
     pred, to = tmp_path / "pred_midi", tmp_path / "out" / "SKN1_test"

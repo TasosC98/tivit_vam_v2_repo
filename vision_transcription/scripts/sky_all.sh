@@ -519,6 +519,11 @@ case "${1:-}" in
     parse_jobs || { echo; echo "NOT OK: fix the jobs file."; exit 1; }
     em="${EPOCH_MIN:-$(cat logs/preflight_sky.epoch_min 2>/dev/null || echo 6)}"
     vm="${EVAL_MIN:-10}"
+    # leave-one-player-out folds train on ~1.8x the clips: their own epoch / evaluation time
+    # (preflight_v2n_lopo.sh); a V2N training: the time its smoke measured
+    eml="$(cat logs/preflight_lopo.epoch_min 2>/dev/null || awk -v m="$em" 'BEGIN{print 1.8 * m}')"
+    vml="$(cat logs/preflight_lopo.eval_min 2>/dev/null || echo "$vm")"
+    v2h="$(cat logs/v2n_train.hours 2>/dev/null || echo 72)"
     total=0; nmiss=0; n=0
     declare -A made=()
     printf '\n%-4s %-26s %-5s %-6s %7s  %s\n' "#" job kind state "~hours" "what"
@@ -529,17 +534,25 @@ case "${1:-}" in
       ename="$name"; [ "$kind" = train ] && ename="${f[2]}"
       if is_done "$name"; then state=done; h=0; else
         state="to do"
+        jm_e="$em"; jm_v="$vm"
+        case "$rest" in *configs/sky_lopo_*) jm_e="$eml"; jm_v="$vml";; esac
         case "$kind" in
           train)
             ep="$(cd "$REPO" && python -c "import sys; from pianovam_vision.config import load_config; print(load_config(sys.argv[1], sys.argv[2:])['train']['epochs'])" "$ROOT/${f[1]}" "${f[@]:4}" 2>/dev/null || echo 25)"
-            h="$(awk -v e="$ep" -v m="$em" -v v="$vm" 'BEGIN{printf "%.1f", (e * m + v) / 60}')"
+            h="$(awk -v e="$ep" -v m="$jm_e" -v v="$jm_v" 'BEGIN{printf "%.1f", (e * m + v) / 60}')"
             what="train ${f[1]} (${ep} epochs) ${f[*]:4} -> eval ${f[2]}";;
           eval)
-            case " $rest " in *" rolls="*) h="$(awk -v v="$vm" 'BEGIN{printf "%.1f", v / 3 / 60}')";;
-                              *) h="$(awk -v v="$vm" 'BEGIN{printf "%.1f", v / 60}')";; esac
+            case " $rest " in *" rolls="*) h="$(awk -v v="$jm_v" 'BEGIN{printf "%.1f", v / 3 / 60}')";;
+                              *) h="$(awk -v v="$jm_v" 'BEGIN{printf "%.1f", v / 60}')";; esac
             what="eval ${f[1]} with ${f[0]} ${f[*]:3}";;
           cmd) h=0.0; what="${f[*]:1} > ${f[0]}";;
-          gcmd) h=0.0; what="GPU (time: see the job) ${f[*]:1} > ${f[0]}";;
+          gcmd)
+            case " $rest " in
+              *"/v2n_sky.sh train "*) h="$(awk -v t="$v2h" 'BEGIN{printf "%.1f", t + 0.3}')";;
+              *"/v2n_sky.sh zeroshot "*) h=0.3;;
+              *) h=0.0;;
+            esac
+            what="GPU ${f[*]:1} > ${f[0]}";;
         esac
         total="$(awk -v a="$total" -v b="$h" 'BEGIN{print a + b}')"
       fi
@@ -560,8 +573,9 @@ case "${1:-}" in
       while read -r mpath; do made[$mpath]="$n ($name)"; done <<< "$(made_by "$kind" "$name" "$rest")"
     done
     echo
-    echo "time for what is left: about $(awk -v t="$total" 'BEGIN{printf "%.0f", t}') h of GPU time" \
-         "(${em} min per training epoch, ${vm} min per evaluation; preflight_sky.sh measures the epoch)"
+    echo "time for what is left: about $(awk -v t="$total" 'BEGIN{printf "%.0f h = %.1f days", t, t / 24}') of GPU time" \
+         "(${em} min per training epoch, ${vm} min per evaluation; folds ${eml} / ${vml} min; a V2N training" \
+         "${v2h} h; measured by preflight_sky.sh / preflight_v2n_lopo.sh)"
     if [ "$nmiss" -gt 0 ]; then
       echo "NOT OK: ${nmiss} job(s) miss an input (above). Inputs made by an earlier job of the list are fine."
       exit 1

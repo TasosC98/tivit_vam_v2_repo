@@ -2,9 +2,10 @@
 #
 #   bash scripts/preflight_sky.sh     then     bash scripts/sky_all.sh dry     then     start
 #
-# Kinds (see the head of sky_all.sh): train / eval / cmd. No comment at the end of a job
+# Kinds (see the head of sky_all.sh): train / eval / cmd / gcmd. No comment at the end of a job
 # line. Every evaluation calibrates its thresholds on SKY valid (P03) and scores SKY test
-# (P04 P06 P07); test is never used for a choice. All runs are reported (all seeds).
+# (P04 P06 P07) -- in part 7 the valid and test player of its fold; test is never used for a
+# choice. All runs are reported (all seeds).
 # SKE3 (PianoVAM zero-shot) was run by hand on 2026-12-10: results in SKY.md section 4.
 #
 # ---- notes, part 1: SKY-trained KeyWise (the paper-1 recipe, unchanged)
@@ -78,12 +79,134 @@ cmd    SKE4ens_vs_SKE1ens23  results/SKE4ens_vs_SKE1ens23_sky.txt  python paper/
 # threshold 0.5, ONE run with seed 42 = their protocol); scored by our metric code.
 # Comparisons = KeyWise's pre-registered runs (SKE1: 3, SKE4: 2) vs SKN1, as paper 1's E1 vs V2N.
 # Before: setup, data and preprocess by hand, the crop check (logs/v2n_crops.ok, gate V1);
-# SKN1 also waits for logs/v2n_train.ok (gate V2: the time measured by SKN_smoke accepted).
-gcmd   SKN_smoke     results/SKN_smoke.txt  bash scripts/v2n_sky.sh smoke
+# SKN1 also waits for logs/v2n_train.ok (gate V2: the time measured by the smoke accepted).
+# The smoke (whole chain: train, restart, predict, score) runs in scripts/preflight_v2n_lopo.sh
+# BEFORE the runner starts (2026-12-11: the first smoke here stopped at once on transformers
+# 5.20, so every V2N stage is now checked before any long job).
 gcmd   SKN3          results/SKN3_v2n.txt   bash scripts/v2n_sky.sh zeroshot SKN3
 gcmd   SKN1          results/SKN1_v2n.txt   bash scripts/v2n_sky.sh train SKN1
 cmd    SKE1_vs_SKN1  results/SKE1_vs_SKN1_sky.txt  python paper/compare_runs.py --results results --a SKE1_sky_full,SKE1s2_sky_full,SKE1s3_sky_full --b SKN1
 cmd    SKE4_vs_SKN1  results/SKE4_vs_SKN1_sky.txt  python paper/compare_runs.py --results results --a SKE4s2_sky_finetune,SKE4s3_sky_finetune --b SKN1
+#
+# ---- notes, part 7: leave-one-player-out (LOPO; user, 2026-12-11, BEFORE any LOPO result;
+# SKY.md section 1). Five folds: P03, P04, P05, P06, P07 (the 240828 professionals = the SKY
+# paper's leave-one-pianist-out folds) each the test player once; valid = the next player
+# (P03 -> P04 -> ... -> P07 -> P03); train = the other seven. One config per fold
+# (configs/sky_lopo_pXX.yaml; _ft = + the SKE4 fine-tuning changes): every training,
+# threshold choice and score of a fold uses ONLY that fold's split; test never chooses.
+# Per fold, the recipes of parts 1-6, fixed now: SKL1 = KeyWise from scratch (seeds
+# 1234-1236), SKL4 = PianoVAM -> SKY fine-tuning (runs 2, 3), SKL1ens / SKL1ens23 / SKL4ens =
+# the seed ensembles (as SKE1ens / SKE1ens23 / SKE4ens), SKLN3 = V2N's PianoVAM checkpoint
+# zero-shot, SKLN1 = V2N trained (its recipe, one run). Pooled (merge_folds): every clip of
+# P03-P07 scored once by a model that never saw its player -> results/<recipe>_lopo_*;
+# comparisons as in parts 3-6, on the 448 pooled clips. Order: KeyWise (all folds), then
+# V2N zero-shot, then the KeyWise / zero-shot pools and comparisons (~4 days in), then the
+# five V2N trainings, last their pool and comparisons. Checked first by
+# scripts/preflight_v2n_lopo.sh (one KeyWise epoch + evaluation and a V2N smoke on fold P03).
+# fold P03
+train  lopo_p03_s1     tiled  configs/sky_lopo_p03.yaml     SKL1_p03     full_f1  train.seed=1234
+train  lopo_p03_s2     tiled  configs/sky_lopo_p03.yaml     SKL1s2_p03   full_f1  train.seed=1235
+train  lopo_p03_s3     tiled  configs/sky_lopo_p03.yaml     SKL1s3_p03   full_f1  train.seed=1236
+train  lopo_ft_p03_s2  tiled  configs/sky_lopo_p03_ft.yaml  SKL4s2_p03   full_f1  train.seed=1235 train.init_from=runs/vam_full_s2/best.pt
+train  lopo_ft_p03_s3  tiled  configs/sky_lopo_p03_ft.yaml  SKL4s3_p03   full_f1  train.seed=1236 train.init_from=runs/vam_full_s3/best.pt
+cmd    SKL1ens_p03_rolls    results/SKL1ens_p03_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKL1ens_p03 --members SKL1_p03,SKL1s2_p03,SKL1s3_p03
+eval   SKL1ens_p03    configs/sky_lopo_p03.yaml  runs/lopo_p03_s1/best.pt  full_f1
+cmd    SKL1ens_p03_check    results/SKL1ens_p03_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKL1ens_p03
+cmd    SKL1ens23_p03_rolls  results/SKL1ens23_p03_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKL1ens23_p03 --members SKL1s2_p03,SKL1s3_p03
+eval   SKL1ens23_p03  configs/sky_lopo_p03.yaml  runs/lopo_p03_s2/best.pt  full_f1
+cmd    SKL1ens23_p03_check  results/SKL1ens23_p03_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKL1ens23_p03
+cmd    SKL4ens_p03_rolls    results/SKL4ens_p03_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKL4ens_p03 --members SKL4s2_p03,SKL4s3_p03
+eval   SKL4ens_p03    configs/sky_lopo_p03_ft.yaml  runs/lopo_ft_p03_s2/best.pt  full_f1
+cmd    SKL4ens_p03_check    results/SKL4ens_p03_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKL4ens_p03
+# fold P04
+train  lopo_p04_s1     tiled  configs/sky_lopo_p04.yaml     SKL1_p04     full_f1  train.seed=1234
+train  lopo_p04_s2     tiled  configs/sky_lopo_p04.yaml     SKL1s2_p04   full_f1  train.seed=1235
+train  lopo_p04_s3     tiled  configs/sky_lopo_p04.yaml     SKL1s3_p04   full_f1  train.seed=1236
+train  lopo_ft_p04_s2  tiled  configs/sky_lopo_p04_ft.yaml  SKL4s2_p04   full_f1  train.seed=1235 train.init_from=runs/vam_full_s2/best.pt
+train  lopo_ft_p04_s3  tiled  configs/sky_lopo_p04_ft.yaml  SKL4s3_p04   full_f1  train.seed=1236 train.init_from=runs/vam_full_s3/best.pt
+cmd    SKL1ens_p04_rolls    results/SKL1ens_p04_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKL1ens_p04 --members SKL1_p04,SKL1s2_p04,SKL1s3_p04
+eval   SKL1ens_p04    configs/sky_lopo_p04.yaml  runs/lopo_p04_s1/best.pt  full_f1
+cmd    SKL1ens_p04_check    results/SKL1ens_p04_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKL1ens_p04
+cmd    SKL1ens23_p04_rolls  results/SKL1ens23_p04_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKL1ens23_p04 --members SKL1s2_p04,SKL1s3_p04
+eval   SKL1ens23_p04  configs/sky_lopo_p04.yaml  runs/lopo_p04_s2/best.pt  full_f1
+cmd    SKL1ens23_p04_check  results/SKL1ens23_p04_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKL1ens23_p04
+cmd    SKL4ens_p04_rolls    results/SKL4ens_p04_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKL4ens_p04 --members SKL4s2_p04,SKL4s3_p04
+eval   SKL4ens_p04    configs/sky_lopo_p04_ft.yaml  runs/lopo_ft_p04_s2/best.pt  full_f1
+cmd    SKL4ens_p04_check    results/SKL4ens_p04_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKL4ens_p04
+# fold P05
+train  lopo_p05_s1     tiled  configs/sky_lopo_p05.yaml     SKL1_p05     full_f1  train.seed=1234
+train  lopo_p05_s2     tiled  configs/sky_lopo_p05.yaml     SKL1s2_p05   full_f1  train.seed=1235
+train  lopo_p05_s3     tiled  configs/sky_lopo_p05.yaml     SKL1s3_p05   full_f1  train.seed=1236
+train  lopo_ft_p05_s2  tiled  configs/sky_lopo_p05_ft.yaml  SKL4s2_p05   full_f1  train.seed=1235 train.init_from=runs/vam_full_s2/best.pt
+train  lopo_ft_p05_s3  tiled  configs/sky_lopo_p05_ft.yaml  SKL4s3_p05   full_f1  train.seed=1236 train.init_from=runs/vam_full_s3/best.pt
+cmd    SKL1ens_p05_rolls    results/SKL1ens_p05_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKL1ens_p05 --members SKL1_p05,SKL1s2_p05,SKL1s3_p05
+eval   SKL1ens_p05    configs/sky_lopo_p05.yaml  runs/lopo_p05_s1/best.pt  full_f1
+cmd    SKL1ens_p05_check    results/SKL1ens_p05_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKL1ens_p05
+cmd    SKL1ens23_p05_rolls  results/SKL1ens23_p05_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKL1ens23_p05 --members SKL1s2_p05,SKL1s3_p05
+eval   SKL1ens23_p05  configs/sky_lopo_p05.yaml  runs/lopo_p05_s2/best.pt  full_f1
+cmd    SKL1ens23_p05_check  results/SKL1ens23_p05_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKL1ens23_p05
+cmd    SKL4ens_p05_rolls    results/SKL4ens_p05_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKL4ens_p05 --members SKL4s2_p05,SKL4s3_p05
+eval   SKL4ens_p05    configs/sky_lopo_p05_ft.yaml  runs/lopo_ft_p05_s2/best.pt  full_f1
+cmd    SKL4ens_p05_check    results/SKL4ens_p05_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKL4ens_p05
+# fold P06
+train  lopo_p06_s1     tiled  configs/sky_lopo_p06.yaml     SKL1_p06     full_f1  train.seed=1234
+train  lopo_p06_s2     tiled  configs/sky_lopo_p06.yaml     SKL1s2_p06   full_f1  train.seed=1235
+train  lopo_p06_s3     tiled  configs/sky_lopo_p06.yaml     SKL1s3_p06   full_f1  train.seed=1236
+train  lopo_ft_p06_s2  tiled  configs/sky_lopo_p06_ft.yaml  SKL4s2_p06   full_f1  train.seed=1235 train.init_from=runs/vam_full_s2/best.pt
+train  lopo_ft_p06_s3  tiled  configs/sky_lopo_p06_ft.yaml  SKL4s3_p06   full_f1  train.seed=1236 train.init_from=runs/vam_full_s3/best.pt
+cmd    SKL1ens_p06_rolls    results/SKL1ens_p06_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKL1ens_p06 --members SKL1_p06,SKL1s2_p06,SKL1s3_p06
+eval   SKL1ens_p06    configs/sky_lopo_p06.yaml  runs/lopo_p06_s1/best.pt  full_f1
+cmd    SKL1ens_p06_check    results/SKL1ens_p06_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKL1ens_p06
+cmd    SKL1ens23_p06_rolls  results/SKL1ens23_p06_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKL1ens23_p06 --members SKL1s2_p06,SKL1s3_p06
+eval   SKL1ens23_p06  configs/sky_lopo_p06.yaml  runs/lopo_p06_s2/best.pt  full_f1
+cmd    SKL1ens23_p06_check  results/SKL1ens23_p06_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKL1ens23_p06
+cmd    SKL4ens_p06_rolls    results/SKL4ens_p06_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKL4ens_p06 --members SKL4s2_p06,SKL4s3_p06
+eval   SKL4ens_p06    configs/sky_lopo_p06_ft.yaml  runs/lopo_ft_p06_s2/best.pt  full_f1
+cmd    SKL4ens_p06_check    results/SKL4ens_p06_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKL4ens_p06
+# fold P07
+train  lopo_p07_s1     tiled  configs/sky_lopo_p07.yaml     SKL1_p07     full_f1  train.seed=1234
+train  lopo_p07_s2     tiled  configs/sky_lopo_p07.yaml     SKL1s2_p07   full_f1  train.seed=1235
+train  lopo_p07_s3     tiled  configs/sky_lopo_p07.yaml     SKL1s3_p07   full_f1  train.seed=1236
+train  lopo_ft_p07_s2  tiled  configs/sky_lopo_p07_ft.yaml  SKL4s2_p07   full_f1  train.seed=1235 train.init_from=runs/vam_full_s2/best.pt
+train  lopo_ft_p07_s3  tiled  configs/sky_lopo_p07_ft.yaml  SKL4s3_p07   full_f1  train.seed=1236 train.init_from=runs/vam_full_s3/best.pt
+cmd    SKL1ens_p07_rolls    results/SKL1ens_p07_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKL1ens_p07 --members SKL1_p07,SKL1s2_p07,SKL1s3_p07
+eval   SKL1ens_p07    configs/sky_lopo_p07.yaml  runs/lopo_p07_s1/best.pt  full_f1
+cmd    SKL1ens_p07_check    results/SKL1ens_p07_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKL1ens_p07
+cmd    SKL1ens23_p07_rolls  results/SKL1ens23_p07_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKL1ens23_p07 --members SKL1s2_p07,SKL1s3_p07
+eval   SKL1ens23_p07  configs/sky_lopo_p07.yaml  runs/lopo_p07_s2/best.pt  full_f1
+cmd    SKL1ens23_p07_check  results/SKL1ens23_p07_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKL1ens23_p07
+cmd    SKL4ens_p07_rolls    results/SKL4ens_p07_rolls.txt  python -m pianovam_vision.ensemble_rolls --out SKL4ens_p07 --members SKL4s2_p07,SKL4s3_p07
+eval   SKL4ens_p07    configs/sky_lopo_p07_ft.yaml  runs/lopo_ft_p07_s2/best.pt  full_f1
+cmd    SKL4ens_p07_check    results/SKL4ens_p07_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKL4ens_p07
+# V2N's PianoVAM checkpoint zero-shot on each fold's test player (~10 min each)
+gcmd   SKLN3_p03  results/SKLN3_p03_v2n.txt  bash scripts/v2n_sky.sh zeroshot SKLN3_p03 configs/sky_lopo_p03.yaml
+gcmd   SKLN3_p04  results/SKLN3_p04_v2n.txt  bash scripts/v2n_sky.sh zeroshot SKLN3_p04 configs/sky_lopo_p04.yaml
+gcmd   SKLN3_p05  results/SKLN3_p05_v2n.txt  bash scripts/v2n_sky.sh zeroshot SKLN3_p05 configs/sky_lopo_p05.yaml
+gcmd   SKLN3_p06  results/SKLN3_p06_v2n.txt  bash scripts/v2n_sky.sh zeroshot SKLN3_p06 configs/sky_lopo_p06.yaml
+gcmd   SKLN3_p07  results/SKLN3_p07_v2n.txt  bash scripts/v2n_sky.sh zeroshot SKLN3_p07 configs/sky_lopo_p07.yaml
+# pooled over the five folds, and the comparisons (CPU)
+cmd    SKL1_lopo  results/SKL1_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKL1_lopo --folds SKL1_p03,SKL1_p04,SKL1_p05,SKL1_p06,SKL1_p07
+cmd    SKL1s2_lopo  results/SKL1s2_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKL1s2_lopo --folds SKL1s2_p03,SKL1s2_p04,SKL1s2_p05,SKL1s2_p06,SKL1s2_p07
+cmd    SKL1s3_lopo  results/SKL1s3_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKL1s3_lopo --folds SKL1s3_p03,SKL1s3_p04,SKL1s3_p05,SKL1s3_p06,SKL1s3_p07
+cmd    SKL4s2_lopo  results/SKL4s2_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKL4s2_lopo --folds SKL4s2_p03,SKL4s2_p04,SKL4s2_p05,SKL4s2_p06,SKL4s2_p07
+cmd    SKL4s3_lopo  results/SKL4s3_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKL4s3_lopo --folds SKL4s3_p03,SKL4s3_p04,SKL4s3_p05,SKL4s3_p06,SKL4s3_p07
+cmd    SKL1ens_lopo  results/SKL1ens_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKL1ens_lopo --folds SKL1ens_p03,SKL1ens_p04,SKL1ens_p05,SKL1ens_p06,SKL1ens_p07
+cmd    SKL1ens23_lopo  results/SKL1ens23_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKL1ens23_lopo --folds SKL1ens23_p03,SKL1ens23_p04,SKL1ens23_p05,SKL1ens23_p06,SKL1ens23_p07
+cmd    SKL4ens_lopo  results/SKL4ens_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKL4ens_lopo --folds SKL4ens_p03,SKL4ens_p04,SKL4ens_p05,SKL4ens_p06,SKL4ens_p07
+cmd    SKLN3_lopo  results/SKLN3_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKLN3_lopo --folds SKLN3_p03,SKLN3_p04,SKLN3_p05,SKLN3_p06,SKLN3_p07
+cmd    SKL4_vs_SKL1          results/SKL4_vs_SKL1_lopo.txt  python paper/compare_runs.py --results results --a SKL4s2_lopo,SKL4s3_lopo --b SKL1s2_lopo,SKL1s3_lopo
+cmd    SKL1ens_vs_SKL1       results/SKL1ens_vs_SKL1_lopo.txt  python paper/compare_runs.py --results results --a SKL1ens_lopo --b SKL1_lopo,SKL1s2_lopo,SKL1s3_lopo
+cmd    SKL4ens_vs_SKL1ens    results/SKL4ens_vs_SKL1ens_lopo.txt  python paper/compare_runs.py --results results --a SKL4ens_lopo --b SKL1ens_lopo
+cmd    SKL4ens_vs_SKL1ens23  results/SKL4ens_vs_SKL1ens23_lopo.txt  python paper/compare_runs.py --results results --a SKL4ens_lopo --b SKL1ens23_lopo
+# V2N trained on each fold (its recipe; days each: the time measured by the smoke)
+gcmd   SKLN1_p03  results/SKLN1_p03_v2n.txt  bash scripts/v2n_sky.sh train SKLN1_p03 configs/sky_lopo_p03.yaml
+gcmd   SKLN1_p04  results/SKLN1_p04_v2n.txt  bash scripts/v2n_sky.sh train SKLN1_p04 configs/sky_lopo_p04.yaml
+gcmd   SKLN1_p05  results/SKLN1_p05_v2n.txt  bash scripts/v2n_sky.sh train SKLN1_p05 configs/sky_lopo_p05.yaml
+gcmd   SKLN1_p06  results/SKLN1_p06_v2n.txt  bash scripts/v2n_sky.sh train SKLN1_p06 configs/sky_lopo_p06.yaml
+gcmd   SKLN1_p07  results/SKLN1_p07_v2n.txt  bash scripts/v2n_sky.sh train SKLN1_p07 configs/sky_lopo_p07.yaml
+cmd    SKLN1_lopo  results/SKLN1_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKLN1_lopo --folds SKLN1_p03,SKLN1_p04,SKLN1_p05,SKLN1_p06,SKLN1_p07
+cmd    SKL1_vs_SKLN1  results/SKL1_vs_SKLN1_lopo.txt  python paper/compare_runs.py --results results --a SKL1_lopo,SKL1s2_lopo,SKL1s3_lopo --b SKLN1_lopo
+cmd    SKL4_vs_SKLN1  results/SKL4_vs_SKLN1_lopo.txt  python paper/compare_runs.py --results results --a SKL4s2_lopo,SKL4s3_lopo --b SKLN1_lopo
 #
 # ---- optional (decided at gate 4; uncomment to add -- the runner reads this file again
 # before every job, so they can be added while it runs). Paper-1 ablations on SKY:

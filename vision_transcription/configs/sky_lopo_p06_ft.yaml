@@ -1,0 +1,12 @@
+# Fold P06 of SKY leave-one-player-out (configs/sky_lopo_p06.yaml) with the SKE4
+# fine-tuning changes of configs/sky_finetune.yaml (start from a PianoVAM KeyWise
+# checkpoint: weights only, a third of the learning rate, 12 epochs). Run k starts from
+# PianoVAM run k (train.init_from in scripts/jobs_sky.txt; run 1's checkpoint is lost).
+base: sky_lopo_p06.yaml
+
+train:
+  init_from: runs/vam_full_s2/best.pt
+  lr: 0.0002
+  epochs: 12
+  warmup_frac: 0.05
+  out_dir: runs/lopo_ft_p06

@@ -39,6 +39,8 @@ def test_jobs_file_follows_the_plan():
         assert p[5] == "full_f1"
     names = [p[1] for p in jobs] + [p[4] for p in train]
     assert len(names) == len(set(names)), "a name is used twice"
+    runs = [p[1] for p in train]
+    assert len(runs) == len(set(runs)), "two trainings write the same runs/<run>"
     # the paper's seeds; fine-tuning run k starts from PianoVAM run k
     ft = {p[1]: p for p in train if p[3] == "configs/sky_finetune.yaml"}
     assert set(ft) == {"sky_finetune_s2", "sky_finetune_s3"}
@@ -79,20 +81,25 @@ def test_ensembles_are_read_with_the_first_members_checkpoint():
 
 
 def test_v2n_jobs_use_the_script_and_the_preregistered_runs():
-    """Part 6: every GPU command runs a stage that scripts/v2n_sky.sh has; the V2N runs are
-    scored before their comparisons, and the KeyWise side is ALL runs of SKE1 / SKE4."""
+    """Parts 6-7: every GPU command runs a stage that scripts/v2n_sky.sh has (the smoke runs
+    in preflight_v2n_lopo.sh, before the runner); the V2N runs are scored before their
+    comparisons, and the KeyWise side is ALL runs of SKE1 / SKE4."""
     import re
 
     jobs = list(_jobs())
     names = [p[1] for p in jobs]
     script = (ROOT / "scripts" / "v2n_sky.sh").read_text(encoding="utf-8")
     stages = set(re.findall(r"^  ([a-z]+)\)\s", script, flags=re.M))
+    pre = (ROOT / "scripts" / "preflight_v2n_lopo.sh").read_text(encoding="utf-8")
+    assert "v2n_sky.sh smoke >" in pre and "v2n_sky.sh smoke configs/sky_lopo_p03.yaml" in pre
     v2n = [p for p in jobs if p[0] == "gcmd"]
-    assert [p[1] for p in v2n] == ["SKN_smoke", "SKN3", "SKN1"]
+    assert [p[1] for p in v2n][:2] == ["SKN3", "SKN1"]
+    assert {p[1] for p in v2n[2:]} == {f"SKLN{k}_p0{t}" for k in (1, 3) for t in range(3, 8)}
     for p in v2n:
-        assert p[3:5] == ["bash", "scripts/v2n_sky.sh"] and p[5] in stages, p
+        assert p[3:5] == ["bash", "scripts/v2n_sky.sh"] and p[5] in stages and p[5] != "smoke", p
         if p[5] in ("zeroshot", "train"):
             assert p[6] == p[1], p            # the stage writes results/<job name>_vs_baseline.csv
+            assert p[7:] == [] or (len(p) == 8 and (ROOT / p[7]).exists()), p   # optional fold config
     evals = {p[4] for p in jobs if p[0] == "train"}
     for p in jobs:
         if p[0] == "cmd" and "--b" in p and p[p.index("--b") + 1] == "SKN1":

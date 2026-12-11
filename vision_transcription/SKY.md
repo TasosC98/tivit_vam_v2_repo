@@ -161,6 +161,14 @@ against the release. The v0.3.5 copy stays as it is and is not used for any scor
 * (2026-12-10, later) The same criterion is ALSO reported on the 2,269 human-labelled
   notes (P04 / P06 / P07), side by side with tiers A+B. Report only: human labels are
   test data and decide nothing.
+* (2026-12-11, before any leave-one-player-out result) **Both protocols** are run: the
+  split above AND leave-one-player-out (LOPO) over the five 240828 professionals, the folds
+  of the SKY paper's only experiment ("5-fold leave-one-pianist-out", Professional cohort).
+  Fold Pk: **test Pk, valid = the next player** (P03 -> P04 -> P05 -> P06 -> P07 -> P03),
+  **train = the other seven** (P01, P02, P08, P09 + three of P03-P07). Every player is test
+  once and valid once; valid always shares the test player's camera, as P03 does above.
+  Clips per player: P01 22, P02 75, P03 116, P04 113, P05 110, P06 103, P07 116, P08 33,
+  P09 36 (724). Configs `configs/sky_lopo_p0k.yaml` (+ `_ft`); jobs: part 7.
 
 ## 2. Plan (gates = stop and decide with the user)
 
@@ -358,8 +366,25 @@ bash scripts/v2n_sky.sh data                            # data folder + check ag
 nohup bash scripts/v2n_sky.sh preprocess > logs/v2n_preprocess.log 2>&1 &   # V2N's own HDF5
 bash scripts/v2n_sky.sh preview                         # crops -> ~/v2n_preview (PC: GATE V1)
 touch logs/v2n_crops.ok                                 # only after the crops were checked
-bash scripts/sky_all.sh start                           # part 6: SKN_smoke, SKN3, (gate V2) SKN1
-touch logs/v2n_train.ok                                 # after the smoke time is accepted
+#    2026-12-11: the first smoke (in the runner) stopped at once: V2N's train.py passes
+#    warmup_ratio, removed in transformers 5.2; pip had installed 5.20.2 (V2N asks only
+#    >=4.40). setup now pins transformers 4.57.x + accelerate 1.10.x and ends with `env`
+#    (V2N's own TrainingArguments built from its config). The smoke left the runner.
+
+# H. EVERYTHING LEFT, CHECKED FIRST (user, 2026-12-11: both protocols, one queue for weeks).
+#    Part 6 (V2N on our split) + part 7 (leave-one-player-out: KeyWise and V2N on 5 folds).
+bash scripts/v2n_sky.sh setup 2>&1 | tee logs/v2n_setup2.txt   # the version pin + env check
+bash scripts/v2n_sky.sh data-lopo                       # the same clips, split = player
+nohup bash scripts/v2n_sky.sh preprocess-lopo > logs/v2n_preprocess_lopo.log 2>&1 &
+#    ends with `same`: by-player crops = the crops checked by eye (gate V1 carries over)
+nohup bash scripts/preflight_v2n_lopo.sh > logs/preflight_v2n_lopo.txt 2>&1 &
+#    ~1-1.5 h: SKY checks, the folds, V2N env + data, disk, then on the GPU with the jobs'
+#    own code: V2N smoke on our split and on fold P03 (400 steps, a restart that must
+#    resume, predict with the trained checkpoint, our scoring; measures one V2N training),
+#    a KeyWise epoch + full evaluation on fold P03 (calibrate P04, score P03); time of all
+#    jobs left. VERDICT: READY / NOT READY.
+touch logs/v2n_train.ok                                 # gate V2: the V2N time accepted
+bash scripts/sky_all.sh start                           # then status / tail -f logs/sky_all.log
 ```
 
 V2N on SKY (section 3 G; fixed before any V2N result on SKY). What V2N gets is what
@@ -381,8 +406,42 @@ the data needs:
 Runs: SKN3 = V2N's released PianoVAM checkpoint zero-shot (cf. SKE3a); SKN1 = V2N trained
 on SKY train. Comparisons: SKE1 (3 runs) vs SKN1 and SKE4 (2 runs) vs SKN1 (`compare_runs`,
 as paper 1's E1 vs V2N). GATE V1 = the crops (A0 left, key backs at the top, the front edge
-and the hands below); GATE V2 = SKN_smoke's time estimate for 100k steps (V2N: about 2 days
-on an RTX 5080), because SKN1 holds the GPU that long (LOPO, if decided, would wait).
+and the hands below); GATE V2 = the smoke's time estimate for 100k steps (V2N: about 2 days
+on an RTX 5080), because every V2N training holds the GPU that long. The smoke measures
+100 steps without validation (checkpoint 200 -> 300), with a validation (100 -> 200) and
+with V2N's MIDI check (300 -> 400), so the estimate counts V2N's 200 validations (every
+500 steps) and 100 MIDI checks of a real run (not only an upper bound).
+
+Leave-one-player-out (part 7; fixed 2026-12-11, before any LOPO result). Per fold, the
+recipes of parts 1-6 unchanged, only the split: SKL1 = KeyWise from scratch (seeds
+1234-1236), SKL4 = PianoVAM -> SKY fine-tuning (PianoVAM runs 2, 3), the seed ensembles
+SKL1ens / SKL1ens23 / SKL4ens (rules of part 4-5), SKLN3 = V2N's PianoVAM checkpoint
+zero-shot, SKLN1 = V2N trained (one run, its recipe). Every threshold / best epoch is chosen
+on the fold's valid player; the fold's test player only scores. V2N reads ONE by-player
+folder (`v2n_sky_lopo`: split = player, identical videos, corners, TSV and crops as
+`v2n_sky`, checked by `sky_v2n same`); a fold picks its players with dataset.train / val /
+test.split, from the fold's config (`sky_v2n fold`). Pooled results (`merge_folds`): the
+five test players' clips together (448 clips, each scored once by a model that never saw
+its player) -> `results/<recipe>_lopo_vs_baseline.csv`, mean per fold and over clips;
+comparisons by `compare_runs` on the pool, as on our split: SKL4 vs SKL1 (runs 2-3 vs 2-3),
+SKL1ens vs SKL1, SKL4ens vs SKL1ens / SKL1ens23, SKL1 vs SKLN1, SKL4 vs SKLN1. Order in the
+queue: SKN3, SKN1 (our split), KeyWise on all folds, V2N zero-shot, KeyWise pools and
+comparisons (about one week in: our split complete + KeyWise LOPO), then the five V2N
+trainings (the longest part), their pool and comparisons.
+
+Done 2026-12-11 (before any V2N result on SKY): setup on the RTX 3090 (V2N's venv: torch
+2.6.0+cu124 = ours, transformers 5.20.2, bf16; checkpoint v0.1, 112809304 bytes, sha256
+cd8a2aa9602475949b16f4331e3afd107edf5d5ab89d4d55e8073306079a0af5);
+data folder = the loader's 276 / 116 / 332 clips, 36971 / 13569 / 36714 notes, no train clip
+left out; margins 99.5 px (220819), 84.5 (240523), 89.9 (240828); V2N's preprocessing (~5
+min) 107697 / 44964 / 127742 frames = 71.8 / 30.0 / 85.2 min at 25 fps, every clip in the
+HDF5. GATE V1 passed (all 10 camera set-ups: whole keyboard, A0 left and C8 right by the
+black-key groups at both ends, also for the turned 240828; key backs at the top, front edge
+and hands below; 240523 shows its lens bend at the top-left edge, the same corners as
+KeyWise). Scoring check: `evaluate` drops reference notes that start after the video's
+last frame, `score_midi` keeps them (31 of the 36714 test notes, 11 clips; SKE1 onset@50
+49.02 vs 48.97). `compare_runs` reads `score_midi` files for BOTH sides, so KeyWise and V2N
+are scored on the same notes.
 
 Gate 4 job list (`scripts/jobs_sky.txt`, 2026-12-10), in this order, one at a time:
 SKE4 fine-tuning PianoVAM -> SKY (`configs/sky_finetune.yaml` = sky.yaml + the E4 / R3E4

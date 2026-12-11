@@ -24,11 +24,18 @@ at 25 fps. This module writes that folder; V2N's own code does the rest, unchang
 * clips without any note on the video: V2N's labeler cannot read an empty TSV. Training
   clips like that are left out (listed); in valid / test the build stops (the test set
   must be the same as KeyWise's).
+* leave-one-player-out (``--by-player``): the same clips, labels and corners, but V2N's
+  "split" of each clip is its PLAYER (P01 ... P09), so ONE preprocessing serves every fold:
+  a fold picks its players with dataset.train.split / val.split / test.split (``fold``
+  prints them from the fold's config, configs/sky_lopo_pXX.yaml). In this layout every
+  clip is in some test fold, so a clip without notes stops the build.
 
-    python -m pianovam_vision.sky_v2n build   --config configs/sky.yaml --out <folder>
+    python -m pianovam_vision.sky_v2n build   --config configs/sky.yaml --out <folder> [--by-player]
     python -m pianovam_vision.sky_v2n check   --config configs/sky.yaml --out <folder>
     <V2N venv>/bin/python -m pianovam_vision.sky_v2n hdf5    --out <folder>   # after V2N's preprocessing
     <V2N venv>/bin/python -m pianovam_vision.sky_v2n preview --out <folder> --pictures <dir>
+    <V2N venv>/bin/python -m pianovam_vision.sky_v2n same    --a <folder> --b <by-player folder>
+    python -m pianovam_vision.sky_v2n fold    --config configs/sky_lopo_p03.yaml [--predict-on valid]
     python -m pianovam_vision.sky_v2n collect --config configs/sky.yaml --pred <V2N pred_midi> --to out/<name>_test
 
 The folder holds links to the videos and SKY-derived labels: it stays on the server
@@ -85,6 +92,11 @@ def _link(src: Path, dst: Path) -> None:
     os.symlink(str(src), str(dst))
 
 
+def _video_id(path: Path) -> str:
+    """The video file a link in Video/ points to (tests compare copies by their bytes)."""
+    return os.path.realpath(path)
+
+
 def _write_tsv(path: Path, notes) -> None:
     rows = [TSV_HEADER] + [f"{n.onset:.6f}\t{n.offset:.6f}\t{n.offset:.6f}\t{int(n.pitch)}\t{int(n.velocity)}"
                            for n in notes]
@@ -114,13 +126,25 @@ def _recordings(config: str, overrides: Sequence[str] = ()):
     return cfg, recordings_from_cfg(cfg, report=report), report
 
 
-def build(config: str, out: str | Path, overrides: Sequence[str] = ()) -> dict:
+def _label(rec, by_player: bool) -> str:
+    """V2N's split name of a clip: our split, or its player in the leave-one-player-out layout."""
+    return rec.subset if by_player else rec.split
+
+
+def _split_names(labels) -> List[str]:
+    labels = set(labels)
+    return [s for s in SPLITS if s in labels] + sorted(labels - set(SPLITS))
+
+
+def build(config: str, out: str | Path, overrides: Sequence[str] = (), by_player: bool = False) -> dict:
     from .labels import read_reference
 
     cfg, recs, report = _recordings(config, overrides)
     out = Path(out)
     if out.exists() and any(out.iterdir()) and not (out / MANIFEST).exists():
         raise SystemExit(f"{out} exists and was not made by sky_v2n: choose an empty folder")
+    if by_player and any(not r.subset for r in recs):
+        raise SystemExit("--by-player needs the player of every clip (SKY-Piano: subset = P01 ... P09)")
     root = Path(cfg["data"]["root"])
     video_dir = cfg["data"].get("video_dir", "")
     for sub in ("Video", "TSV", "MIDI"):
@@ -129,14 +153,18 @@ def build(config: str, out: str | Path, overrides: Sequence[str] = ()) -> dict:
     records: Dict[str, dict] = {}
     groups: Dict[str, dict] = {}
     left_out: List[str] = []
-    for rec in sorted(recs, key=lambda r: (SPLITS.index(r.split), r.record_time)):
+    def order(r):
+        lab = _label(r, by_player)
+        return (SPLITS.index(lab) if lab in SPLITS else len(SPLITS), lab, r.record_time)
+
+    for rec in sorted(recs, key=order):
         notes = read_reference(rec, cfg)
         if not notes:
-            if rec.split == "train":
+            if rec.split == "train" and not by_player:
                 left_out.append(rec.record_time)
                 continue
-            raise SystemExit(f"{rec.record_time} ({rec.split}) has no note on the video: V2N cannot "
-                             f"read an empty TSV, and valid / test must stay KeyWise's")
+            raise SystemExit(f"{rec.record_time} ({_label(rec, by_player)}) has no note on the video: V2N "
+                             f"cannot read an empty TSV, and every test clip must stay KeyWise's")
         src = rec.video_path(root, video_dir, ".mp4")
         if not src.exists():
             raise SystemExit(f"video not found: {src}")
@@ -146,11 +174,11 @@ def build(config: str, out: str | Path, overrides: Sequence[str] = ()) -> dict:
         _write_midi(out / "MIDI" / f"{name}.mid", notes)
         c, margin = v2n_corners(rec.corners)
         meta[str(len(meta))] = {
-            "record_time": name, "split": rec.split,
+            "record_time": name, "split": _label(rec, by_player),
             "Point_LT": _pt(c[0]), "Point_RT": _pt(c[1]), "Point_RB": _pt(c[2]), "Point_LB": _pt(c[3]),
             "sky_group": rec.session, "player": rec.subset, "label_shift": rec.label_shift,
         }
-        records[name] = {"split": rec.split, "notes": len(notes), "group": rec.session,
+        records[name] = {"split": _label(rec, by_player), "notes": len(notes), "group": rec.session,
                          "last_offset_s": round(max(n.offset for n in notes), 3)}
         groups.setdefault(rec.session, {"margin_px": round(margin, 1),
                                         "corners_v2n": [meta[str(len(meta) - 1)][k] for k in
@@ -163,10 +191,12 @@ def build(config: str, out: str | Path, overrides: Sequence[str] = ()) -> dict:
                 f.unlink()
                 stale += 1
     (out / "metadata.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
-    counts = {s: sum(r["split"] == s for r in records.values()) for s in SPLITS}
-    notes_per = {s: sum(r["notes"] for r in records.values() if r["split"] == s) for s in SPLITS}
+    names = _split_names(r["split"] for r in records.values()) if by_player else list(SPLITS)
+    counts = {s: sum(r["split"] == s for r in records.values()) for s in names}
+    notes_per = {s: sum(r["notes"] for r in records.values() if r["split"] == s) for s in names}
     manifest = {
         "made": time.strftime("%Y-%m-%d %H:%M"), "config": str(config), "overrides": list(overrides),
+        "split_by": "player" if by_player else "split",
         "data_root": str(root), "clips": counts, "notes": notes_per,
         "train_left_out_no_notes": left_out, "loader_report": report,
         "margin": {"ref_width_px": REF_WIDTH_PX, "ref_margin_px": REF_MARGIN_PX,
@@ -190,6 +220,7 @@ def check(config: str, out: str | Path, overrides: Sequence[str] = ()) -> bool:
     cfg, recs, _ = _recordings(config, overrides)
     out = Path(out)
     man = json.loads((out / MANIFEST).read_text(encoding="utf-8"))
+    by_player = man.get("split_by") == "player"
     meta = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
     by_meta = {m["record_time"]: m for m in meta.values()}
     want = {r.record_time: r for r in recs if r.record_time not in set(man["train_left_out_no_notes"])}
@@ -201,8 +232,8 @@ def check(config: str, out: str | Path, overrides: Sequence[str] = ()) -> bool:
         m = by_meta.get(name)
         if m is None:
             continue
-        if m["split"] != rec.split:
-            problems.append(f"{name}: split {m['split']} vs {rec.split}")
+        if m["split"] != _label(rec, by_player):
+            problems.append(f"{name}: split {m['split']} vs {_label(rec, by_player)}")
         v = out / "Video" / f"{name}.mp4"
         if not v.exists():
             problems.append(f"{name}: video link broken ({v})")
@@ -213,7 +244,8 @@ def check(config: str, out: str | Path, overrides: Sequence[str] = ()) -> bool:
             problems.append(f"{name}: TSV {n_tsv} notes vs reference {n_ref}")
         if not (out / "MIDI" / f"{name}.mid").exists():
             problems.append(f"{name}: no MIDI")
-    counts = {s: sum(m["split"] == s for m in by_meta.values()) for s in SPLITS}
+    counts = {s: sum(m["split"] == s for m in by_meta.values())
+              for s in (_split_names(m["split"] for m in by_meta.values()) if by_player else SPLITS)}
     for p in problems[:20]:
         print("FAILED", p)
     if problems:
@@ -238,7 +270,7 @@ def check_hdf5(out: str | Path) -> bool:
     meta = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
     man = json.loads((out / MANIFEST).read_text(encoding="utf-8"))
     ok = True
-    for split in SPLITS:
+    for split in _split_names(m["split"] for m in meta.values()):
         names = sorted(m["record_time"] for m in meta.values() if m["split"] == split)
         p = _hdf5_path(out, split)
         if not p.exists():
@@ -300,6 +332,85 @@ def preview(out: str | Path, pictures: str | Path) -> Path:
     return grid
 
 
+def fold(config: str, overrides: Sequence[str] = (), predict_on: str = "test") -> List[str]:
+    """V2N's split overrides for one leave-one-player-out fold, read from the fold's config
+    (configs/sky_lopo_pXX.yaml) through our loader: train = its train players, val = its valid
+    player, test = its test player -- or its valid player with predict_on="valid" (smoke)."""
+    if predict_on not in ("test", "valid"):
+        raise SystemExit(f"predict_on must be test or valid, not {predict_on!r}")
+    _, recs, _ = _recordings(config, overrides)
+    players = {s: sorted({r.subset for r in recs if r.split == s}) for s in SPLITS}
+    for s in ("valid", "test"):
+        if len(players[s]) != 1:
+            raise SystemExit(f"{config}: a leave-one-player-out fold has ONE {s} player, not {players[s]}")
+    if not players["train"] or any(not p for p in players["train"]):
+        raise SystemExit(f"{config}: no train players ({players['train']})")
+    return [f"dataset.train.split=[{','.join(players['train'])}]",
+            f"dataset.val.split={players['valid'][0]}",
+            f"dataset.test.split={players[predict_on][0]}"]
+
+
+def same(a: str | Path, b: str | Path) -> bool:
+    """Do two V2N data folders give V2N the same input for every clip? The same clips, video
+    files, corners and TSV labels, and (when both are preprocessed and h5py is there) the same
+    number of frames and the same first / middle crop. Used for the by-player folder against
+    the folder whose crops were checked by eye (gate V1)."""
+    a, b = Path(a), Path(b)
+
+    def load(d):
+        return {m["record_time"]: m for m in json.loads((d / "metadata.json").read_text(encoding="utf-8")).values()}
+
+    ma, mb = load(a), load(b)
+    problems: List[str] = []
+    if set(ma) != set(mb):
+        problems.append(f"clips differ: only in {a.name} {sorted(set(ma) - set(mb))[:5]}, "
+                        f"only in {b.name} {sorted(set(mb) - set(ma))[:5]}")
+    both = sorted(set(ma) & set(mb))
+    for n in both:
+        for k in ("Point_LT", "Point_RT", "Point_RB", "Point_LB"):
+            if ma[n][k] != mb[n][k]:
+                problems.append(f"{n}: {k} {ma[n][k]} vs {mb[n][k]}")
+        if (a / "TSV" / f"{n}.tsv").read_bytes() != (b / "TSV" / f"{n}.tsv").read_bytes():
+            problems.append(f"{n}: TSV differs")
+        if _video_id(a / "Video" / f"{n}.mp4") != _video_id(b / "Video" / f"{n}.mp4"):
+            problems.append(f"{n}: not the same video file")
+    crops = "not compared (no HDF5 or no h5py)"
+    try:
+        import h5py
+    except ImportError:
+        h5py = None
+    if h5py is not None and all(_hdf5_path(d, m[n]["split"]).exists() for d, m in ((a, ma), (b, mb)) for n in both):
+        files: Dict[Tuple[str, str], object] = {}
+
+        def grp(d, m, n):
+            key = (str(d), m[n]["split"])
+            if key not in files:
+                files[key] = h5py.File(_hdf5_path(d, m[n]["split"]), "r")
+            return files[key][n]
+
+        try:
+            for n in both:
+                ga, gb = grp(a, ma, n), grp(b, mb, n)
+                nf = int(ga.attrs["n_frames"])
+                if nf != int(gb.attrs["n_frames"]):
+                    problems.append(f"{n}: {nf} vs {int(gb.attrs['n_frames'])} frames")
+                    continue
+                for i in (0, nf // 2):
+                    if not np.array_equal(np.asarray(ga["frames"][i]), np.asarray(gb["frames"][i])):
+                        problems.append(f"{n}: crop {i} differs")
+        finally:
+            for f in files.values():
+                f.close()
+        crops = "the same frame counts and crops (first, middle)"
+    for p in problems[:20]:
+        print("FAILED", p)
+    if problems:
+        print(f"FAILED: {len(problems)} difference(s) between {a} and {b}")
+        return False
+    print(f"OK {b} = {a} for all {len(both)} clips: videos, corners, TSV; {crops}")
+    return True
+
+
 def collect(config: str, pred: str | Path, to: str | Path, split: str = "test",
             overrides: Sequence[str] = ()) -> int:
     """Copy V2N's predicted MIDI of every clip of ``split`` into ``to`` (what score_midi
@@ -323,7 +434,7 @@ def collect(config: str, pred: str | Path, to: str | Path, split: str = "test",
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for c in ("build", "check", "collect"):
+    for c in ("build", "check", "collect", "fold"):
         p = sub.add_parser(c)
         p.add_argument("--config", required=True)
         p.add_argument("overrides", nargs="*")
@@ -331,22 +442,34 @@ def main() -> None:
             p.add_argument("--pred", required=True, help="V2N's pred_midi folder")
             p.add_argument("--to", required=True, help="e.g. out/SKN1_test")
             p.add_argument("--split", default="test")
+        elif c == "fold":
+            p.add_argument("--predict-on", default="test", choices=("test", "valid"))
         else:
             p.add_argument("--out", required=True, help="the V2N data folder")
+        if c == "build":
+            p.add_argument("--by-player", action="store_true",
+                           help="V2N split = player (leave-one-player-out: one folder for every fold)")
     p = sub.add_parser("hdf5")
     p.add_argument("--out", required=True)
     p = sub.add_parser("preview")
     p.add_argument("--out", required=True)
     p.add_argument("--pictures", required=True)
+    p = sub.add_parser("same")
+    p.add_argument("--a", required=True)
+    p.add_argument("--b", required=True)
     a = ap.parse_args()
     if a.cmd == "build":
-        build(a.config, a.out, a.overrides)
+        build(a.config, a.out, a.overrides, by_player=a.by_player)
     elif a.cmd == "check":
         raise SystemExit(0 if check(a.config, a.out, a.overrides) else 1)
     elif a.cmd == "hdf5":
         raise SystemExit(0 if check_hdf5(a.out) else 1)
     elif a.cmd == "preview":
         preview(a.out, a.pictures)
+    elif a.cmd == "same":
+        raise SystemExit(0 if same(a.a, a.b) else 1)
+    elif a.cmd == "fold":
+        print(" ".join(fold(a.config, a.overrides, a.predict_on)))
     else:
         collect(a.config, a.pred, a.to, a.split, a.overrides)
 
