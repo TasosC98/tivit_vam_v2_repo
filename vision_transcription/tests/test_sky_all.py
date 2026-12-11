@@ -47,12 +47,35 @@ def test_jobs_file_follows_the_plan():
         assert f"train.seed={seed}" in p and f"train.init_from=runs/vam_full_s{k}/best.pt" in p
     scratch = sorted(p[1] for p in train if p[3] == "configs/sky.yaml" and p[2] == "tiled")
     assert scratch == ["sky_full", "sky_full_s2", "sky_full_s3"]
-    # every evaluation scores SKY: the trainings use SKY configs, the zero-shot evals data=
+    # every evaluation scores SKY: the zero-shot evals with data=, the others with a SKY config
     for p in jobs:
         if p[0] == "eval":
-            assert "data=configs/sky.yaml" in p
+            assert "data=configs/sky.yaml" in p or p[2].startswith("configs/sky"), p
     # the fine-tuning jobs come first (the key-shift check of SKE3 needs a SKY-trained model)
     assert train[0][1] == "sky_finetune_s2"
+
+
+def test_ensembles_are_read_with_the_first_members_checkpoint():
+    """ensemble_rolls copies the first member's meta.json: its evaluation must use that
+    member's checkpoint and config with no data= / ov= (or the rolls are deleted and the
+    first member alone is scored), come after the build, and be checked by --verify."""
+    jobs = list(_jobs())
+    names = [p[1] for p in jobs]
+    by_eval = {p[4]: p for p in jobs if p[0] == "train"}        # eval name -> its training
+    builds = [p for p in jobs if p[0] == "cmd" and "pianovam_vision.ensemble_rolls" in p and "--out" in p]
+    assert builds
+    for b in builds:
+        out = b[b.index("--out") + 1]
+        members = b[b.index("--members") + 1].split(",")
+        assert len(members) >= 2 and all(m in by_eval for m in members), members
+        first = by_eval[members[0]]
+        ev = [p for p in jobs if p[0] == "eval" and p[1] == out]
+        assert len(ev) == 1, out
+        ev = ev[0]
+        assert ev[2] == first[3] and ev[3] == f"runs/{first[1]}/best.pt", ev
+        assert not any(k.startswith(("data=", "ov=", "rolls=", "from=", "timing=")) for k in ev[5:]), ev
+        ver = [i for i, p in enumerate(jobs) if p[0] == "cmd" and "--verify" in p and p[-1] == out]
+        assert len(ver) == 1 and names.index(b[1]) < names.index(out) < ver[0], out
 
 
 def test_finetune_config_is_the_paper_recipe_with_e4_changes():

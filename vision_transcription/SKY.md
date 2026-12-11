@@ -413,3 +413,85 @@ Chain checks (`offset_scan` on the SKE3b test outputs, report only):
   F1 ~10 % it cannot be: a +-1 key shift wins by chance on scales. The corners were
   checked geometrically (gate 2, phase D2); the key-shift check is repeated on the first
   SKY-trained model (SKE4), where it means something.
+
+### SKE4 / SKE1 / SKR3 (runner, 2026-12-10 19:36 -> 2026-12-11 05:27, all 17 jobs done)
+
+Test = P04 P06 P07 (332 clips); On@50 / On@100 = onset+pitch F1 (%), mean over clips;
+thresholds and checkpoint chosen on valid (P03), as pre-registered. Every run listed.
+
+| run | seed | best epoch (valid onset F1) | thresholds | On@50 | On@100 | P04 | P06 | P07 |
+|---|---|---|---|---|---|---|---|---|
+| SKE4 fine-tune | s2 | 5 of 12 (63.5) | 0.90 / 0.60 | 68.7 | 70.7 | 70.5 | 66.5 | 68.9 |
+| SKE4 fine-tune | s3 | 7 of 12 (63.0) | 0.90 / 0.60 | 72.0 | 74.4 | 77.4 | 65.2 | 72.9 |
+| SKE1 scratch | s1 | 16 of 25 (62.5) | 0.90 / 0.50 | **49.0** | 50.1 | 71.9 | **38.7** | **35.9** |
+| SKE1 scratch | s2 | 10 of 25 (62.7) | 0.80 / 0.50 | 79.0 | 81.7 | 77.1 | 80.7 | 79.2 |
+| SKE1 scratch | s3 | 8 of 25 (61.9) | 0.80 / 0.50 | 75.9 | 79.8 | 74.0 | 77.3 | 76.6 |
+| SKR3b (R3 zero-shot, SKY thr.) | s1 / s2 / s3 | -- | from P03 | 14.9 / 13.7 / 6.5 | 49.7 / 48.4 / 39.2 | | | |
+| SKR3a (R3 zero-shot, R3 thr.) | s1 / s2 / s3 | -- | R3's | 5.3 / 2.9 / 4.4 | 20.8 / 16.5 / 11.3 | | | |
+
+Means: SKE4 70.4 / 72.6, SKE1 68.0 / 70.5 (seed spread 30 points). Per-player columns =
+On@50. `SKE4_vs_SKE1` (seeds 2-3 vs 2-3, 332 clips): SKE1 better by 7.1 points @50
+[CI -8.3, -5.9], p < 0.001 after Holm, also @100 and frame F1 (see the caveat below).
+* SKE4 misses rather than invents (P 86-97, R 54-72 %); 8-12 % of the notes are shorter
+  than one frame. Graded pieces are low for every run (43-57), technique2 ~90-95.
+* Chain checks, SKE4 `offset_scan`: best pitch shift 0 on every P06 / P07 clip and on
+  106/109 and 104/107 P04 clips (the exceptions +1, +12 / +7, -8 differ between seeds =
+  chance on repetitive exercises): **check 1 (corners) met**; mirrored keyboard F1 ~5;
+  best lag median 0 ms (P06, P07) and -20 ms (P04), drift 0.
+* SKR3b `offset_scan`: best pitch shift 0; best lag median -60 to -100 ms (R3 model late
+  by 2-3 frames), F1 at the best per-clip lag 54-62 (an upper bound: one lag per clip) ->
+  the R3 models transfer far better than PianoVAM's once timing is fixed (On@100 39-50 vs
+  2-12 for SKE3), as PianoVAM -> R3 / PianoYT in paper 1 (E3c). SKR3c (valid-tuned shift)
+  is queued.
+
+**Why seed 1 fails (analysis 2026-12-11; nothing here changes a reported number).**
+1. Its thresholds: target `full_f1` on P03 chose onset 0.90 over 0.80 for +1.9 points of
+   onset+offset F1, while onset F1 on P03 itself was higher at 0.80 (90.0 vs 88.9); above
+   0.90 the curve falls off a cliff (0.95: 79.3). The same happened to SKE4 s2 (+0.1
+   point) and s3 (+1.7). Onset F1 on P03 peaks at 0.80 for 4 of 5 runs (0.70 for SKE1 s2).
+2. Its model: P04 is normal; on P06 / P07 recall drops to 27-29 % with precision 79-88 %
+   (under-confident there). It kept training longest (best epoch 16 vs 8-10). The five
+   240828 players look alike by eye (same camera, light, bare arms with markers): no
+   visible cause. Only ONE 240828 player (P05) is in training, and ONE (P03) chooses
+   checkpoint and thresholds, so a player-specific drop cannot be seen on valid.
+3. Training is unstable from scratch: valid onset F1 jumps 3-5 points between epochs and
+   frame F1 even 86 -> 48 -> 86 (SKE1 s2 / s3); the fine-tuned runs are smooth.
+
+Diagnostic, **test used, never a result or a choice** (`results/diag/testgrid_*.txt`,
+calibrate --split test on copies of the rolls, frame threshold 0.50, onset F1 %):
+
+| run | chosen on P03 | test at 0.70 | test at 0.80 | test at 0.90 | best on test |
+|---|---|---|---|---|---|
+| SKE4 s2 | 0.90 -> 68.7 | 79.6 | **80.5** | 68.7 | 0.80 |
+| SKE4 s3 | 0.90 -> 72.0 | 78.0 | **82.2** | 72.0 | 0.80 |
+| SKE1 s1 | 0.90 -> 49.0 | **62.8** | 58.3 | 49.0 | 0.70 |
+| SKE1 s2 | 0.80 -> 79.0 | **83.5** | 79.0 | 65.8 | 0.70 |
+| SKE1 s3 | 0.80 -> 75.9 | **77.3** | 75.9 | 63.1 | 0.70 |
+
+Every run prefers a lower onset threshold on test than on P03 (the test players get lower
+probabilities). Seed 1 is weak even at its best test threshold (62.8 vs 77-84). At the
+same threshold (0.80) SKE4 is 80.5 / 82.2 and SKE1 s2 / s3 79.0 / 75.9, so **the
+significant SKE4 < SKE1 result above comes from the threshold choice, not from the
+models**: report it with this caveat, never as "fine-tuning hurts".
+
+**Literature check (2026-12-11).** No paper reports video transcription on SKY-Piano: the
+SKY paper (arXiv 2607.27296) has one case study, hand-motion generation (Tipiano,
+key-contact F1 / MPJPE, Table 6, "5-fold leave-one-pianist-out"), and recommends
+leave-one-pianist-out and leave-one-piece-out (Sec. 6.2); no official split. V2N (arXiv
+2608.03419) and PPAN (IJCAI 2025) use PianoVAM / R3 / PianoYT only, ONE run each, fixed
+threshold 0.5 (PPAN: Gaussian smoothing + peak picking), V2N the final checkpoint, both
+grayscale input; V2N's PianoVAM <-> R3 transfer gives 0-6 % onset F1 (its Table 4).
+So: SKY numbers can only be compared by running a baseline on our split (V2N's code is
+public: user's decision), and a single-run protocol on SKY could land anywhere between 49
+and 79 (our seed spread).
+
+**Post-hoc variants (decided 2026-12-11 after the test results; named, reported as
+post-hoc, every choice still on valid):**
+* SKE1ens / SKE4ens: seed ensembles = the frame-by-frame mean of all runs' saved outputs
+  (`ensemble_rolls`, no training), thresholds from P03; jobs in `jobs_sky.txt` part 4.
+* SKR3c: SKR3b + one valid-tuned time shift (grid +-0.20 s), as SKE3c.
+* Proposed, waiting for the user: leave-one-player-out over the five 240828 players (the
+  protocol the SKY authors recommend; every model trains on three players of the test
+  camera, chooses on a fourth, tests on the fifth); V2N on our split; robustness variants
+  from the literature (grayscale input, random erasing, weight averaging) tried only
+  inside that design and chosen on validation.
