@@ -370,6 +370,17 @@ touch logs/v2n_crops.ok                                 # only after the crops w
 #    warmup_ratio, removed in transformers 5.2; pip had installed 5.20.2 (V2N asks only
 #    >=4.40). setup now pins transformers 4.57.x + accelerate 1.10.x and ends with `env`
 #    (V2N's own TrainingArguments built from its config). The smoke left the runner.
+#    2026-12-12: the preflight's smoke stopped at the first training batch: V2N's
+#    data/augment.py is written for AlbumentationsX (Compose(..., telemetry=False)), but its
+#    requirements say "albumentations", and pip took the archived albumentations 2.0.8 (no
+#    such argument). setup now installs V2N's list with three lines changed: transformers
+#    4.57.x, accelerate 1.10.x, albumentationsx 2.0.x (the AlbumentationsX of the time of
+#    transformers 4.57: V2N needs transformers < 5.2 = before 2026-02-16; 2.0.x runs on our
+#    Python 3.10, and every argument V2N's augment.py passes exists in it; AGPL-3.0, used,
+#    not shipped). Its telemetry is off (ALBUMENTATIONS_NO_TELEMETRY=1). `env` now also reads
+#    every V2N file, imports its modules and runs its train / val / test augmentations;
+#    `check-data` runs V2N's dataset class on our split and each fold; the smoke also runs
+#    the released checkpoint (= the zeroshot jobs). Nothing had trained; no result changed.
 
 # H. EVERYTHING LEFT, CHECKED FIRST (user, 2026-12-11: both protocols, one queue for weeks).
 #    Part 6 (V2N on our split) + part 7 (leave-one-player-out: KeyWise and V2N on 5 folds).
@@ -380,11 +391,15 @@ nohup bash scripts/v2n_sky.sh preprocess-lopo > logs/v2n_preprocess_lopo.log 2>&
 nohup bash scripts/preflight_v2n_lopo.sh > logs/preflight_v2n_lopo.txt 2>&1 &
 #    ~1-1.5 h: SKY checks, the folds, V2N env + data, disk, then on the GPU with the jobs'
 #    own code: V2N smoke on our split and on fold P03 (400 steps, a restart that must
-#    resume, predict with the trained checkpoint, our scoring; measures one V2N training),
-#    a KeyWise epoch + full evaluation on fold P03 (calibrate P04, score P03); time of all
-#    jobs left. VERDICT: READY / NOT READY.
+#    resume, predict with the trained checkpoint, our scoring, predict + scoring with the
+#    released checkpoint; measures one V2N training), a KeyWise epoch + full evaluation on
+#    fold P03 (calibrate P04, score P03); time of all jobs left. Each GPU step runs even
+#    when another failed (one preflight shows every problem). VERDICT: READY / NOT READY.
 touch logs/v2n_train.ok                                 # gate V2: the V2N time accepted
 bash scripts/sky_all.sh start                           # then status / tail -f logs/sky_all.log
+#    2026-12-12 (user: "I accept the time for the queue"): run instead as
+#    START_IF_READY=96 nohup bash scripts/preflight_v2n_lopo.sh > logs/preflight_v2n_lopo.txt 2>&1 &
+#    = on READY with at most 96 h (4 days) per V2N training it does the two lines above itself.
 ```
 
 V2N on SKY (section 3 G; fixed before any V2N result on SKY). What V2N gets is what

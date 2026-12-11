@@ -22,15 +22,21 @@
 #   smoke [fold config]   does the WHOLE chain work, how long will 100k steps take: 400 steps
 #                         (checkpoints every 100, validation at 200 and 400, V2N's MIDI check
 #                         at 400), a restart that must resume (to 500), V2N's predict with that
-#                         checkpoint on the VALID clips, our collect + scoring. Writes the time
-#                         of one 100k-step training to logs/v2n_train.hours.
+#                         checkpoint on the VALID clips, our collect + scoring, then the same
+#                         predict + scoring with the released checkpoint (= the zeroshot jobs).
+#                         Writes the time of one 100k-step training to logs/v2n_train.hours.
 #   zeroshot <name> [fold config]   V2N's released PianoVAM checkpoint on the test clips,
 #                         threshold 0.5 (their protocol)
 #   train <name> [fold config]      V2N trained on the train clips (their recipe: 100k steps,
 #                         last checkpoint, threshold 0.5, seed 42 = HF default), then the test
 #                         clips; resumes by itself. Waits for a second OK (gate V2): touch
 #                         logs/v2n_train.ok once the time that smoke measured is accepted.
-#   env                   (V2N venv) versions + V2N's TrainingArguments built from its config
+#   env                   (V2N venv, CPU) versions; every V2N file read by this Python and its
+#                         modules imported; V2N's TrainingArguments and its train / val / test
+#                         augmentations built from its config and run on test clips
+#   check-data            (CPU) both data folders against our loader, their HDF5, the same
+#                         crops; V2N's own dataset class reads train (augmented) / val / test
+#                         segments of our split and of each fold
 #   score <name> <pred_midi> [config]   (CPU) collect + score_midi, used by zeroshot / train
 # With a fold config (configs/sky_lopo_pXX.yaml) the job reads the by-player folder and the
 # fold's players (sky_v2n fold); without one, our split (train / valid / test).
@@ -38,9 +44,16 @@
 # The only changes to V2N's PianoVAM recipe are what the data needs: the train split (SKY has
 # no ext-train), preprocess.video.bottom_margin=0 (the margin is put into the corners:
 # sky_v2n.py), dataloader workers V2N_WORKERS (RAM) and no wandb (report_to=[], WANDB_MODE=
-# disabled: nothing leaves the server). transformers / accelerate are pinned to the last 4.x
-# release (V2N's requirements say transformers>=4.40, but its train.py passes warmup_ratio,
-# which transformers removed in 5.2: with 5.20 the training stopped at once, 2026-12-11).
+# disabled: nothing leaves the server). V2N's requirements.txt pins almost nothing, and the
+# newest releases break its code, so setup installs it with three lines changed:
+#  - transformers 4.57 (the last 4.x) + accelerate 1.10: V2N's train.py passes warmup_ratio,
+#    which transformers removed in 5.2 (with 5.20 the training stopped at once, 2026-12-11);
+#  - AlbumentationsX 2.0.x instead of "albumentations": V2N's data/augment.py is written for
+#    AlbumentationsX (Compose(..., telemetry=False)); pip took the archived albumentations
+#    2.0.8, which has no telemetry argument (the smoke stopped at its first batch, 2026-12-12).
+#    2.0.x = the AlbumentationsX of the time of transformers 4.57 (V2N released 2026-08-05
+#    but needs transformers < 5.2 = before 2026-02-16); it runs on our Python 3.10, and every
+#    argument V2N passes exists in it. Its telemetry is off (ALBUMENTATIONS_NO_TELEMETRY).
 #
 # Settings (environment): V2N_DIR (~/V2N), V2N_VENV (~/venvs/v2n), V2N_SKY (data folder; default
 # v2n_sky next to the SKY data root of configs/sky.yaml), V2N_SKY_LOPO (v2n_sky_lopo next to
@@ -55,6 +68,7 @@ V2N_URL=https://github.com/yonghyunk1m/V2N.git
 CKPT_URL=https://github.com/yonghyunk1m/V2N/releases/download/v0.1/v2n_pianovam.safetensors
 V2N_TRANSFORMERS="transformers>=4.57,<4.58"   # still has warmup_ratio (gone in 5.2)
 V2N_ACCELERATE="accelerate>=1.10,<1.11"       # the accelerate of that time
+V2N_ALBUMENTATIONS="albumentationsx>=2.0.9,<2.1"   # what data/augment.py is written for
 V2N_DIR="${V2N_DIR:-$HOME/V2N}"
 V2N_VENV="${V2N_VENV:-$HOME/venvs/v2n}"
 VPY="$V2N_VENV/bin/python"
@@ -66,6 +80,7 @@ GATE=logs/v2n_crops.ok
 TRAIN_GATE=logs/v2n_train.ok
 HOURS_FILE=logs/v2n_train.hours
 export WANDB_MODE=disabled WANDB_DISABLED=true HYDRA_FULL_ERROR=1
+export ALBUMENTATIONS_NO_TELEMETRY=1 ALBUMENTATIONS_OFFLINE=1   # nothing leaves the server
 mkdir -p logs results out
 
 say() { echo "=== $(date '+%Y-%m-%d %H:%M') $*"; }
@@ -118,21 +133,55 @@ hy() {
   return 0
 }
 
-do_env() {                   # versions + V2N's own TrainingArguments from its config (no GPU work)
+do_env() {                   # versions, V2N's modules, training arguments, augmentations (CPU)
   need_v2n
-  say "V2N's venv: versions, and V2N's training arguments built by its own code"
+  say "V2N's venv: versions; V2N's files, training arguments and augmentations built by its own code"
   (cd "$V2N_DIR" && "$VPY" - "$V2N_DIR/configs/oofv_1s" <<'EOF'
-import inspect, sys, tempfile
+import importlib, importlib.metadata as md, inspect, pathlib, sys, tempfile
 import torch, torchvision, transformers, accelerate, hydra, h5py, albumentations, timm, mir_eval, cv2
 from hydra import compose, initialize_config_dir
-from model.transcriber import Transcriber_OnsetOffsetFrameVelocity  # V2N's model imports
 d = torch.cuda.is_available()
 print("  torch", torch.__version__, "cuda", torch.version.cuda, "GPU", torch.cuda.get_device_name(0) if d else "NONE",
-      "bf16", d and torch.cuda.is_bf16_supported())
+      "bf16", d and torch.cuda.is_bf16_supported(), "python", sys.version.split()[0])
 print("  transformers", transformers.__version__, "accelerate", accelerate.__version__, "hydra", hydra.__version__,
       "timm", timm.__version__, "albumentations", albumentations.__version__, "opencv", cv2.__version__)
+# V2N's data/augment.py is written for AlbumentationsX; the archived "albumentations" has the same
+# import name and would hide it
+try:
+    md.version("albumentations")
+    sys.exit("the archived package 'albumentations' is installed (V2N needs AlbumentationsX): run setup")
+except md.PackageNotFoundError:
+    pass
+from albumentations.core.analytics.settings import settings as alb_settings
+assert not alb_settings.telemetry_enabled, "AlbumentationsX telemetry is on (ALBUMENTATIONS_NO_TELEMETRY not set)"
+print("  AlbumentationsX", md.version("albumentationsx"), "(telemetry off)")
+# every V2N file can be read by this Python; every module imports
+bad = []
+for f in sorted(pathlib.Path(".").rglob("*.py")):
+    if not any(p.startswith(".") for p in f.parts):
+        try:
+            compile(f.read_text(encoding="utf-8"), str(f), "exec")
+        except SyntaxError as e:
+            bad.append(f"{f}: {e}")
+assert not bad, "V2N files this Python cannot read: " + "; ".join(bad)
+mods = ("data.dataset", "data.midi", "data.augment", "data.preprocess_video", "model.transcriber",
+        "model.decoding", "criterions.multitask", "callbacks.eval", "callbacks.viz", "midi_eval", "predict", "train")
+for m in mods:
+    importlib.import_module(m)
+print(f"  V2N's files read by Python {sys.version.split()[0]}; {len(mods)} modules import")
 with initialize_config_dir(config_dir=sys.argv[1], version_base=None):
     cfg = compose(config_name="config", overrides=["output_dir=" + tempfile.mkdtemp(), "train.trainer.report_to=[]"])
+# V2N's clip augmentations from its config, on uint8 clips shaped as its dataset passes them
+# (T, 1, H, W); 40 clips, so that every random op (p 0.4-0.5) runs
+import hydra.utils
+g = torch.Generator().manual_seed(0)
+for key in ("train", "val", "test"):
+    t = hydra.utils.instantiate(cfg.dataset[key].transform)
+    for _ in range(40):
+        clip = torch.randint(0, 256, (25, 1, 64, 512), dtype=torch.uint8, generator=g)
+        y = t(clip)
+        assert y.shape == clip.shape and y.dtype == clip.dtype, (key, tuple(y.shape), y.dtype)
+    print(f"  {key} augmentation OK: {type(t).__name__} on 40 clips {tuple(clip.shape)} uint8")
 import train  # V2N's train.py
 a = train.build_training_args(cfg)
 print("  TrainingArguments OK: max_steps", a.max_steps, "lr", a.learning_rate, "warmup_ratio", a.warmup_ratio,
@@ -176,9 +225,30 @@ do_setup() {
   else
     "$VPY" -m pip install -q --no-cache-dir "torch==$base" torchvision
   fi
-  "$VPY" -m pip install -q --no-cache-dir -r "$V2N_DIR/requirements.txt"
-  say "transformers / accelerate that V2N's train.py works with: $V2N_TRANSFORMERS $V2N_ACCELERATE"
-  "$VPY" -m pip install -q --no-cache-dir "$V2N_TRANSFORMERS" "$V2N_ACCELERATE"
+  say "V2N's requirements.txt with the versions its code works with (header of this script)"
+  local req="$V2N_VENV/v2n_requirements_pinned.txt"
+  "$VPY" - "$V2N_DIR/requirements.txt" "$req" "$V2N_TRANSFORMERS" "$V2N_ACCELERATE" "$V2N_ALBUMENTATIONS" <<'EOF' || die "could not write $req"
+import re, sys
+src, dst, *pins = sys.argv[1:]
+name = lambda s: re.split(r"[<>=!~\[ ;#]", s.strip(), maxsplit=1)[0].lower()
+pin = {name(p): p for p in pins}                      # transformers, accelerate, albumentationsx
+swap = {"transformers": "transformers", "accelerate": "accelerate", "albumentations": "albumentationsx"}
+out, done = [], set()
+for line in open(src, encoding="utf-8").read().splitlines():
+    n = name(line)
+    if n in swap:
+        out.append(pin[swap[n]])
+        done.add(swap[n])
+        print(f"  {line.strip():24s} -> {pin[swap[n]]}")
+    else:
+        out.append(line)
+assert done == set(pin), f"V2N's requirements.txt has no line for {sorted(set(pin) - done)}"
+open(dst, "w", encoding="utf-8").write("\n".join(out) + "\n")
+EOF
+  # the archived "albumentations" (an earlier setup put it here) has AlbumentationsX's import
+  # name: remove it BEFORE AlbumentationsX goes in
+  "$VPY" -m pip uninstall -y -q albumentations > /dev/null 2>&1 || true
+  "$VPY" -m pip install -q --no-cache-dir -r "$req"
   "$VPY" -c "import torch; assert torch.__version__ == '$ourt', 'torch changed to ' + torch.__version__"
   say "checkpoint (V2N on PianoVAM, release v0.1)"
   [ -s "$CKPT" ] || curl -fsSL -o "$CKPT" "$CKPT_URL"
@@ -229,8 +299,39 @@ do_check_data() {            # both folders against our loader, their HDF5, and 
   "$VPY" -m pianovam_vision.sky_v2n hdf5 --out "$S"
   "$VPY" -m pianovam_vision.sky_v2n hdf5 --out "$SL"
   "$VPY" -m pianovam_vision.sky_v2n same --a "$S" --b "$SL"
+  local f
+  for f in "" configs/sky_lopo_p0{3,4,5,6,7}.yaml; do v2n_dataset "$f"; done
   [ -s "$CKPT" ] || die "no $CKPT: run setup"
   df -h "$(dirname "$S")" | tail -n 1 | awk '{print "disk of the V2N data and runs: " $4 " free"}'
+}
+
+v2n_dataset() {              # v2n_dataset [fold config]: V2N's own dataset class, with the job's
+  hy "${1:-}" test           # overrides, reads train (augmented) / val / test segments (CPU)
+  (cd "$V2N_DIR" && "$VPY" - "${HY[@]:1}" <<'EOF'
+import random, sys, time
+import torch
+from hydra import compose, initialize_config_dir
+with initialize_config_dir(config_dir=sys.argv[1], version_base=None):
+    cfg = compose(config_name="config", overrides=sys.argv[2:])
+import train  # V2N's train.py: the dataset class its training uses
+from data.dataset import VPTCollator
+cls, rng, parts = train._resolve_dataset_cls(cfg), random.Random(0), []
+for key, n in (("train", 16), ("val", 4), ("test", 4)):
+    t0 = time.time()
+    ds = cls(cfg, split_key=key)
+    items = [ds[rng.randrange(len(ds))] for _ in range(n)]
+    for it in items:
+        x = it["pixel_values"]
+        assert x.dtype == torch.float32 and x.dim() == 3 and bool(torch.isfinite(x).all()) \
+            and float(x.min()) >= 0 and float(x.max()) <= 1, (key, tuple(x.shape), x.dtype)
+    b = VPTCollator()(items)
+    sp = cfg.dataset[key].split
+    sp = sp if isinstance(sp, str) else ",".join(sp)
+    parts.append(f"{key} [{sp}] {len(ds)} segments, {n} read ({type(ds.transform).__name__}) "
+                 f"-> batch {tuple(b['pixel_values'].shape)} {time.time() - t0:.0f} s")
+print("OK V2N's dataset class:", " | ".join(parts))
+EOF
+  ) || die "V2N's dataset code cannot read the data of ${1:-our split}"
 }
 
 do_preview() {
@@ -258,7 +359,7 @@ do_smoke() {                 # do_smoke [fold config]
   out="$R/smoke${tag}"; lg="logs/v2n_smoke${tag}"
   hy "$cfg" valid
   rm -rf "$out"; mkdir -p "$out"
-  say "smoke${cfg:+ ($cfg)} 1/4: 400 training steps (checkpoints every 100, validation at 200 and 400, V2N's MIDI check at 400) -> $out"
+  say "smoke${cfg:+ ($cfg)} 1/5: 400 training steps (checkpoints every 100, validation at 200 and 400, V2N's MIDI check at 400) -> $out"
   v2n_train "$out" "${lg}_train.log" train.trainer.max_steps=400 train.trainer.eval_steps=200 \
       train.trainer.save_steps=100 train.trainer.save_total_limit=10
   for s in 100 200 300 400; do [ -f "$out/checkpoint-$s/trainer_state.json" ] || die "smoke: no checkpoint-$s"; done
@@ -267,19 +368,25 @@ do_smoke() {                 # do_smoke [fold config]
   t300="$(stat -c %Y "$out/checkpoint-300/trainer_state.json")"; t400="$(stat -c %Y "$out/checkpoint-400/trainer_state.json")"
   pure=$(( t300 - t200 )); e1=$(( t200 - t100 - pure )); e2=$(( t400 - t300 - pure ))
   [ "$e1" -ge 0 ] || e1=0; [ "$e2" -ge 0 ] || e2=0
-  say "smoke 2/4: a restart must resume from checkpoint-400 (to 500), as after a reboot"
+  say "smoke 2/5: a restart must resume from checkpoint-400 (to 500), as after a reboot"
   v2n_train "$out" "${lg}_resume.log" train.trainer.max_steps=500 train.trainer.eval_steps=200 \
       train.trainer.save_steps=100 train.trainer.save_total_limit=10
   grep -q "resume checkpoint: .*checkpoint-400" "${lg}_resume.log" || die "smoke: the restart did not resume from checkpoint-400 (${lg}_resume.log)"
   [ -f "$out/checkpoint-500/trainer_state.json" ] || die "smoke: no checkpoint-500 after the restart"
-  say "smoke 3/4: V2N's predict with checkpoint-500 (the 'transcriber.' weights of a trained run) on the valid clips"
+  say "smoke 3/5: V2N's predict with checkpoint-500 (the 'transcriber.' weights of a trained run) on the valid clips"
   v2n_predict "$out" "$out/checkpoint-500" "${lg}_predict.log"
-  say "smoke 4/4: our collect + scoring on the valid clips (500 steps: the numbers mean nothing)"
+  say "smoke 4/5: our collect + scoring on the valid clips (500 steps: the numbers mean nothing)"
   python -m pianovam_vision.sky_v2n collect --config "${cfg:-configs/sky.yaml}" --split valid \
       --pred "$out/eval/pred_midi" --to "$out/collected"
   python -m pianovam_vision.score_midi --config "${cfg:-configs/sky.yaml}" --split valid --pred "$out/collected" \
       > "${lg}_score.txt" 2>&1 || { tail -n 20 "${lg}_score.txt"; die "smoke: scoring failed"; }
   sed -n '/^mean over/,/^Frame F1/p' "${lg}_score.txt" | head -n 8
+  say "smoke 5/5: V2N's released PianoVAM checkpoint (the zeroshot jobs) on the valid clips + our scoring"
+  [ -s "$CKPT" ] || die "no $CKPT: run setup"
+  v2n_predict "$out/zeroshot" "$CKPT" "${lg}_zeroshot.log"
+  python -m pianovam_vision.sky_v2n collect --config "${cfg:-configs/sky.yaml}" --split valid       --pred "$out/zeroshot/eval/pred_midi" --to "$out/zeroshot_collected"
+  python -m pianovam_vision.score_midi --config "${cfg:-configs/sky.yaml}" --split valid       --pred "$out/zeroshot_collected" > "${lg}_zeroshot_score.txt" 2>&1       || { tail -n 20 "${lg}_zeroshot_score.txt"; die "smoke: scoring the zero-shot MIDI failed"; }
+  sed -n '/^mean over/,/^Frame F1/p' "${lg}_zeroshot_score.txt" | head -n 8
   # one V2N training = STEPS/100 x (100 steps) + STEPS/EVAL_EVERY validations, every second
   # one with the MIDI check (V2N: eval every 500 steps, the callbacks every 2nd evaluation)
   h="$(awk -v p="$pure" -v a="$e1" -v b="$e2" -v n="$STEPS" -v ev="$EVAL_EVERY" \

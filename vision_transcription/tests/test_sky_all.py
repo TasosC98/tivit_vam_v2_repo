@@ -109,6 +109,47 @@ def test_v2n_jobs_use_the_script_and_the_preregistered_runs():
             assert set(a) == same, (a, same)  # every run of that recipe, no seed left out
 
 
+def test_v2n_setup_installs_what_v2ns_code_needs(tmp_path):
+    """V2N's requirements.txt pins almost nothing; the newest releases broke its code twice
+    (transformers 5.2 removed warmup_ratio; the archived albumentations has no telemetry
+    argument). Setup must install exactly V2N's list with those three lines changed, remove the
+    archived package before AlbumentationsX goes in, and keep the telemetry off. The smoke and
+    check-data must reach every piece the jobs use (released checkpoint, each fold's data)."""
+    import re
+    import sys
+
+    script = (ROOT / "scripts" / "v2n_sky.sh").read_text(encoding="utf-8")
+    pins = {k: re.search(rf'^{k}="([^"]+)"', script, flags=re.M).group(1)
+            for k in ("V2N_TRANSFORMERS", "V2N_ACCELERATE", "V2N_ALBUMENTATIONS")}
+    assert pins == {"V2N_TRANSFORMERS": "transformers>=4.57,<4.58", "V2N_ACCELERATE": "accelerate>=1.10,<1.11",
+                    "V2N_ALBUMENTATIONS": "albumentationsx>=2.0.9,<2.1"}
+    # the rewrite of requirements.txt, run on V2N's own lines (a6408c4)
+    code = re.search(r"<<'EOF' \|\| die \"could not write \$req\"\n(.*?)\nEOF\n", script, flags=re.S).group(1)
+    (tmp_path / "rw.py").write_text(code, encoding="utf-8")
+    v2n = ["# Core / model", "torch>=2.1", "transformers>=4.40", "accelerate", "wandb", "",
+           "# Data loading / augmentation", "albumentations", "opencv-python", "mir_eval>=0.7"]
+    (tmp_path / "req.txt").write_text("\n".join(v2n) + "\n", encoding="utf-8")
+    r = subprocess.run([sys.executable, "-I", str(tmp_path / "rw.py"), str(tmp_path / "req.txt"),
+                        str(tmp_path / "out.txt"), *pins.values()], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    got = (tmp_path / "out.txt").read_text(encoding="utf-8").splitlines()
+    assert got == ["# Core / model", "torch>=2.1", "transformers>=4.57,<4.58", "accelerate>=1.10,<1.11", "wandb", "",
+                   "# Data loading / augmentation", "albumentationsx>=2.0.9,<2.1", "opencv-python", "mir_eval>=0.7"]
+    (tmp_path / "req.txt").write_text("torch\n", encoding="utf-8")        # V2N changed its file: stop
+    r = subprocess.run([sys.executable, "-I", str(tmp_path / "rw.py"), str(tmp_path / "req.txt"),
+                        str(tmp_path / "out.txt"), *pins.values()], capture_output=True, text=True)
+    assert r.returncode != 0 and "has no line for" in r.stderr
+    setup = script[script.index("do_setup() {"):script.index("do_data() {")]
+    assert setup.index("pip uninstall -y -q albumentations") < setup.index('pip install -q --no-cache-dir -r "$req"')
+    assert '-r "$V2N_DIR/requirements.txt"' not in setup                  # never V2N's unpinned list
+    assert re.search(r"^export .*ALBUMENTATIONS_NO_TELEMETRY=1", script, flags=re.M)
+    assert re.search(r"^export WANDB_MODE=disabled", script, flags=re.M)
+    smoke = script[script.index("do_smoke() {"):script.index("do_score() {")]
+    assert 'v2n_predict "$out/zeroshot" "$CKPT"' in smoke                 # = the zeroshot jobs
+    check = script[script.index("do_check_data() {"):script.index("do_preview() {")]
+    assert 'for f in "" configs/sky_lopo_p0{3,4,5,6,7}.yaml; do v2n_dataset "$f"; done' in check
+
+
 def test_finetune_config_is_the_paper_recipe_with_e4_changes():
     from pianovam_vision.config import load_config
 

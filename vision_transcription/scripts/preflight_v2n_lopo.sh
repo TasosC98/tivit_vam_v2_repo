@@ -11,17 +11,22 @@
 #     date, unit tests, SKY data, strip cache, the inputs of every job (sky_all.sh dry)
 #  2. the five folds through our loader: players and clips per split; each of P03-P07 is the
 #     test player once and the valid player once
-#  3. V2N: its venv and training arguments (v2n_sky.sh env); both data folders against our
-#     loader, their HDF5, the by-player crops = the crops checked by eye (v2n_sky.sh check-data)
+#  3. V2N: its venv, modules, training arguments and augmentations (v2n_sky.sh env); both data
+#     folders against our loader, their HDF5, the by-player crops = the crops checked by eye,
+#     V2N's dataset class on our split and each fold (v2n_sky.sh check-data)
 #  4. disk for what the queue will write (from the sizes of the finished SKY runs)
 #  5. GPU, the same code as the jobs: V2N smoke on our split and on fold P03 (train, restart
-#     that must resume, predict with the trained checkpoint, our scoring), then a KeyWise
-#     epoch + a full evaluation on fold P03 (calibrate on P04, score P03, per-clip scores)
+#     that must resume, predict with the trained checkpoint, our scoring, predict + scoring
+#     with the released checkpoint = zeroshot), then a KeyWise epoch + a full evaluation on
+#     fold P03 (calibrate on P04, score P03, per-clip scores). Each step runs even when
+#     another one failed, so that one preflight shows every problem.
 #  6. the time of everything left (sky_all.sh dry with the measured times) and the VERDICT
 # What it trains and scores is thrown away (runs/_preflight_lopo, its results / outputs /
 # rolls, the V2N smoke runs). It keeps its logs (logs/preflight_*), the measured times
 # logs/preflight_lopo.epoch_min, logs/preflight_lopo.eval_min and logs/v2n_train.hours
-# (read by `sky_all.sh dry`). SKIP_GPU_TEST=1 skips section 5.
+# (read by `sky_all.sh dry`). SKIP_GPU_TEST=1 skips section 5. START_IF_READY=<hours>: when
+# the verdict is READY and one V2N training takes at most that long, pass gate V2 (touch
+# logs/v2n_train.ok) and start the runner (the user accepted that time beforehand).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p logs results out
@@ -36,6 +41,7 @@ SKIP_GPU_TEST=1 bash scripts/preflight_sky.sh > logs/preflight_v2n_lopo_sky.log 
 rc=$?
 sed -n '/^================ 1\./,/^================ 2\./p' logs/preflight_v2n_lopo_sky.log | head -n 12
 grep -E "^(branch|python):|passed|failed|cache (train|test)|time for what is left|^OK:|^NOT OK" logs/preflight_v2n_lopo_sky.log | head -n 12
+grep -E '^( M|M |MM|A |AM| D|D |R |\?\?) ' logs/preflight_v2n_lopo_sky.log | head -n 20 | sed 's/^/  uncommitted: /'
 sed -n '/^================ VERDICT/,$p' logs/preflight_v2n_lopo_sky.log
 [ $rc -eq 0 ] || problems+=("preflight_sky.sh is NOT READY (section 1; cat logs/preflight_v2n_lopo_sky.log)")
 grep -q "warning:" logs/preflight_v2n_lopo_sky.log && warn+=("preflight_sky.sh warnings (section 1)")
@@ -67,6 +73,7 @@ else:
 sys.exit(0 if ok else 1)
 EOF
 [ $? -eq 0 ] || problems+=("the fold configs do not give the planned folds (section 2)")
+n12=${#problems[@]}
 
 say "3. V2N: venv, training arguments, data folders -> logs/preflight_v2n_env.log"
 if bash scripts/v2n_sky.sh env > logs/preflight_v2n_env.log 2>&1; then
@@ -81,6 +88,7 @@ else
   grep -E "FAILED|ERROR|Error" logs/preflight_v2n_data.log | head -n 10
   problems+=("V2N data folders not ready (section 3; cat logs/preflight_v2n_data.log): data-lopo / preprocess-lopo")
 fi
+n3=${#problems[@]}
 
 say "4. disk for what the queue writes (KeyWise runs, model outputs, MIDI on the repo's disk)"
 run_mb="$(du -sm runs/sky_full_s2 2>/dev/null | awk '{print $1}')"
@@ -98,17 +106,20 @@ echo "one SKY run ${run_mb:-?} MB, its saved outputs ${rolls_mb:-?} MB + MIDI ${
 say "5. GPU: the same code as the jobs, on our split and on fold P03"
 if [ "${SKIP_GPU_TEST:-0}" = "1" ]; then
   echo "skipped (SKIP_GPU_TEST=1)"
-elif [ ${#problems[@]} -gt 0 ]; then
-  echo "skipped: fix the problems above first"
+elif [ "$n12" -gt 0 ]; then
+  echo "skipped: fix the problems of sections 1-2 first"
 else
-  echo "--- 5a. V2N smoke on our split -> logs/preflight_v2n_smoke.log ($(date '+%H:%M'))"
-  if bash scripts/v2n_sky.sh smoke > logs/preflight_v2n_smoke.log 2>&1 && grep -q "^SMOKE OK" logs/preflight_v2n_smoke.log; then
-    grep -E "^===|^SMOKE|Onset F1 @50" logs/preflight_v2n_smoke.log
+  # each step runs even when another one failed: one preflight shows every problem
+  if [ "$n3" -gt "$n12" ]; then
+    echo "--- 5a, 5b. V2N smokes skipped: V2N's venv or data folders are not ready (section 3)"
   else
-    tail -n 25 logs/preflight_v2n_smoke.log
-    problems+=("the V2N smoke on our split failed (section 5a; logs/preflight_v2n_smoke.log, logs/v2n_smoke_*.log)")
-  fi
-  if [ ${#problems[@]} -eq 0 ]; then
+    echo "--- 5a. V2N smoke on our split -> logs/preflight_v2n_smoke.log ($(date '+%H:%M'))"
+    if bash scripts/v2n_sky.sh smoke > logs/preflight_v2n_smoke.log 2>&1 && grep -q "^SMOKE OK" logs/preflight_v2n_smoke.log; then
+      grep -E "^===|^SMOKE|Onset F1 @50" logs/preflight_v2n_smoke.log
+    else
+      tail -n 25 logs/preflight_v2n_smoke.log
+      problems+=("the V2N smoke on our split failed (section 5a; logs/preflight_v2n_smoke.log, logs/v2n_smoke_*.log)")
+    fi
     echo "--- 5b. V2N smoke on fold P03 (by-player data, 7 train players, valid P04) -> logs/preflight_v2n_smoke_lopo.log ($(date '+%H:%M'))"
     if bash scripts/v2n_sky.sh smoke configs/sky_lopo_p03.yaml > logs/preflight_v2n_smoke_lopo.log 2>&1 \
        && grep -q "^SMOKE OK" logs/preflight_v2n_smoke_lopo.log; then
@@ -119,7 +130,7 @@ else
       problems+=("the V2N smoke on fold P03 failed (section 5b; logs/preflight_v2n_smoke_lopo.log)")
     fi
   fi
-  if [ ${#problems[@]} -eq 0 ]; then
+  {
     echo "--- 5c. KeyWise on fold P03: one training epoch -> logs/preflight_lopo_train.log ($(date '+%H:%M'))"
     rm -rf runs/_preflight_lopo rolls/_preflight_lopo out/_preflight_lopo_test results/_preflight_lopo_*
     t0="$(date +%s)"
@@ -166,7 +177,7 @@ EOF
       problems+=("the KeyWise training on fold P03 failed (section 5c; cat logs/preflight_lopo_train.log)")
     fi
     rm -rf runs/_preflight_lopo rolls/_preflight_lopo out/_preflight_lopo_test results/_preflight_lopo_* logs/_preflight_lopo.*
-  fi
+  }
 fi
 
 say "6. time of everything left (sky_all.sh dry with the measured times)"
@@ -181,7 +192,19 @@ say "VERDICT"
 for w in "${warn[@]+"${warn[@]}"}"; do echo "  warning: $w"; done
 if [ ${#problems[@]} -eq 0 ]; then
   echo "READY. One V2N training takes about ${h} h; the queue has ${n_v2n} of them (time of everything: section 6)."
-  echo "If that time is fine, accept it and start everything:"
+  if [ -n "${START_IF_READY:-}" ]; then
+    # the user accepted the queue's time beforehand, up to START_IF_READY hours per V2N training
+    if awk -v h="$h" -v m="$START_IF_READY" 'BEGIN{exit !(h + 0 > 0 && h + 0 <= m + 0)}'; then
+      echo "START_IF_READY=${START_IF_READY}: ${h} h is within the accepted ${START_IF_READY} h -> gate V2 passed, starting the runner"
+      touch logs/v2n_train.ok
+      bash scripts/sky_all.sh start
+      exit $?
+    fi
+    echo "START_IF_READY=${START_IF_READY}: ${h} h is MORE than the accepted ${START_IF_READY} h: NOT started."
+    echo "Decide; if the time is fine:"
+  else
+    echo "If that time is fine, accept it and start everything:"
+  fi
   echo "  touch logs/v2n_train.ok"
   echo "  bash scripts/sky_all.sh start"
 else
