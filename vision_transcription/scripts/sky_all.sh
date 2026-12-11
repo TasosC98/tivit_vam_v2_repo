@@ -32,6 +32,9 @@
 #         timing=<grid> (TIMING=1, TIMING_GRID), ov=<config override> (repeatable)
 #   cmd   <name> <output file> <command...>
 #         a CPU command (no pipes, no quotes); its output goes to <output file>
+#   gcmd  <name> <output file> <command...>
+#         the same for a command that uses the GPU (e.g. scripts/v2n_sky.sh): it waits for
+#         a free GPU first, like a training
 #
 # Settings (environment): JOBS (default scripts/jobs_sky.txt), MIN_GPU_MB (12000),
 # MIN_RAM_GB (6), MIN_DISK_GB (20), WAIT_MAX_MIN (720), POLL_S (300), EPOCH_MIN /
@@ -113,12 +116,12 @@ parse_jobs() {               # fills J_KIND / J_NAME / J_REST; prints every erro
           esac
         done
         ;;
-      cmd)
+      cmd|gcmd)
         if [ ${#f[@]} -lt 2 ]; then
-          echo "jobs line $lno: 'cmd' needs: name output_file command..."; err=1; continue
+          echo "jobs line $lno: '$kind' needs: name output_file command..."; err=1; continue
         fi
         ;;
-      *) echo "jobs line $lno: unknown kind '$kind' (train, eval or cmd)"; err=1; continue;;
+      *) echo "jobs line $lno: unknown kind '$kind' (train, eval, cmd or gcmd)"; err=1; continue;;
     esac
     for id in "${ids[@]}"; do
       [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "jobs line $lno: bad name '$id'"; err=1; }
@@ -166,7 +169,7 @@ made_by() {                  # paths a job makes (for `dry`: an input made by an
   case "$kind" in
     train) echo "runs/${name}/best.pt"; echo "results/${f[2]}_calibrate.txt"; echo "rolls/${f[2]}";;
     eval)  echo "results/${name}_calibrate.txt"; echo "rolls/${name}";;
-    cmd)   echo "${f[0]}";;
+    cmd|gcmd) echo "${f[0]}";;
   esac
 }
 
@@ -186,7 +189,7 @@ result_of() {
     train) best="$(grep -h '^done\. best' "runs/${name}/train.log" 2>/dev/null | tail -n 1 | sed 's/^done\. best //')"
            echo "${f[2]}: $(headline "${f[2]}")${best:+  (valid $best)}";;
     eval)  headline "$name";;
-    cmd)   echo "-> ${f[0]}";;
+    cmd|gcmd) echo "-> ${f[0]}";;
   esac
 }
 ledger() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$(date +%s)" >> "$LEDGER"; }
@@ -385,9 +388,9 @@ do_train() {                 # do_train <run> <arch> <config> <eval name> <targe
   do_eval "$run" "$ename" "$config" "${out}/best.pt" "$target"
 }
 
-do_cmd() {                   # do_cmd <name> <output file> <command...>
-  local name="$1" outf="$2"; shift 2
-  precheck "$name" cmd "$name" "$outf $*" 0
+do_cmd() {                   # do_cmd <gpu: 1/0> <name> <output file> <command...>
+  local gpu="$1" name="$2" outf="$3"; shift 3
+  precheck "$name" cmd "$name" "$outf $*" "$gpu"
   mkdir -p "$(dirname "$outf")"
   say "${name}: $* > ${outf}"
   if [ "$FAKE" = "1" ]; then
@@ -423,7 +426,8 @@ run_all() {
       eval)  grep -q '=== mean over recordings' "results/${name}_test.txt" 2>/dev/null \
                || precheck "$name" eval "$name" "${J_REST[$i]}" 1
              do_eval "$name" "$name" "${f[@]}";;
-      cmd)   do_cmd "$name" "${f[@]}";;
+      cmd)   do_cmd 0 "$name" "${f[@]}";;
+      gcmd)  do_cmd 1 "$name" "${f[@]}";;
     esac
     : > "$MARKS/${name}.ok"
     ledger "$name" "$kind" done
@@ -535,6 +539,7 @@ case "${1:-}" in
                               *) h="$(awk -v v="$vm" 'BEGIN{printf "%.1f", v / 60}')";; esac
             what="eval ${f[1]} with ${f[0]} ${f[*]:3}";;
           cmd) h=0.0; what="${f[*]:1} > ${f[0]}";;
+          gcmd) h=0.0; what="GPU (time: see the job) ${f[*]:1} > ${f[0]}";;
         esac
         total="$(awk -v a="$total" -v b="$h" 'BEGIN{print a + b}')"
       fi

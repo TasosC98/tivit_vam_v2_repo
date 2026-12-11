@@ -71,6 +71,20 @@ eval   SKE1ens23_sky_full  configs/sky.yaml  runs/sky_full_s2/best.pt  full_f1
 cmd    SKE1ens23_check  results/SKE1ens23_sky_full_check.txt  python -m pianovam_vision.ensemble_rolls --verify SKE1ens23_sky_full
 cmd    SKE4ens_vs_SKE1ens23  results/SKE4ens_vs_SKE1ens23_sky.txt  python paper/compare_runs.py --results results --a SKE4ens_sky_finetune --b SKE1ens23_sky_full
 #
+# ---- notes, part 6: the V2N baseline on our split (user, 2026-12-11: run V2N's public code;
+# scripts/v2n_sky.sh, SKY.md section 3 G). Fixed BEFORE any V2N result on SKY:
+# SKN3 = V2N's released PianoVAM checkpoint zero-shot, threshold 0.5 (their protocol; cf. SKE3a);
+# SKN1 = V2N trained on SKY train with its PianoVAM recipe (100k steps, last checkpoint,
+# threshold 0.5, ONE run with seed 42 = their protocol); scored by our metric code.
+# Comparisons = KeyWise's pre-registered runs (SKE1: 3, SKE4: 2) vs SKN1, as paper 1's E1 vs V2N.
+# Before: setup, data and preprocess by hand, the crop check (logs/v2n_crops.ok, gate V1);
+# SKN1 also waits for logs/v2n_train.ok (gate V2: the time measured by SKN_smoke accepted).
+gcmd   SKN_smoke     results/SKN_smoke.txt  bash scripts/v2n_sky.sh smoke
+gcmd   SKN3          results/SKN3_v2n.txt   bash scripts/v2n_sky.sh zeroshot SKN3
+gcmd   SKN1          results/SKN1_v2n.txt   bash scripts/v2n_sky.sh train SKN1
+cmd    SKE1_vs_SKN1  results/SKE1_vs_SKN1_sky.txt  python paper/compare_runs.py --results results --a SKE1_sky_full,SKE1s2_sky_full,SKE1s3_sky_full --b SKN1
+cmd    SKE4_vs_SKN1  results/SKE4_vs_SKN1_sky.txt  python paper/compare_runs.py --results results --a SKE4s2_sky_finetune,SKE4s3_sky_finetune --b SKN1
+#
 # ---- optional (decided at gate 4; uncomment to add -- the runner reads this file again
 # before every job, so they can be added while it runs). Paper-1 ablations on SKY:
 # SKA1 = one global strip model (no tiles), SKE7 = KeyWise + velocity head (named variants).

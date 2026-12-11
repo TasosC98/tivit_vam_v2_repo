@@ -32,7 +32,7 @@ def _jobs():
 def test_jobs_file_follows_the_plan():
     jobs = list(_jobs())
     kinds = {p[0] for p in jobs}
-    assert kinds <= {"train", "eval", "cmd"}
+    assert kinds <= {"train", "eval", "cmd", "gcmd"}
     train = [p for p in jobs if p[0] == "train"]
     for p in train:                       # train <run> <arch> <config> <eval name> <target> ...
         assert (ROOT / p[3]).exists(), p
@@ -76,6 +76,30 @@ def test_ensembles_are_read_with_the_first_members_checkpoint():
         assert not any(k.startswith(("data=", "ov=", "rolls=", "from=", "timing=")) for k in ev[5:]), ev
         ver = [i for i, p in enumerate(jobs) if p[0] == "cmd" and "--verify" in p and p[-1] == out]
         assert len(ver) == 1 and names.index(b[1]) < names.index(out) < ver[0], out
+
+
+def test_v2n_jobs_use_the_script_and_the_preregistered_runs():
+    """Part 6: every GPU command runs a stage that scripts/v2n_sky.sh has; the V2N runs are
+    scored before their comparisons, and the KeyWise side is ALL runs of SKE1 / SKE4."""
+    import re
+
+    jobs = list(_jobs())
+    names = [p[1] for p in jobs]
+    script = (ROOT / "scripts" / "v2n_sky.sh").read_text(encoding="utf-8")
+    stages = set(re.findall(r"^  ([a-z]+)\)\s", script, flags=re.M))
+    v2n = [p for p in jobs if p[0] == "gcmd"]
+    assert [p[1] for p in v2n] == ["SKN_smoke", "SKN3", "SKN1"]
+    for p in v2n:
+        assert p[3:5] == ["bash", "scripts/v2n_sky.sh"] and p[5] in stages, p
+        if p[5] in ("zeroshot", "train"):
+            assert p[6] == p[1], p            # the stage writes results/<job name>_vs_baseline.csv
+    evals = {p[4] for p in jobs if p[0] == "train"}
+    for p in jobs:
+        if p[0] == "cmd" and "--b" in p and p[p.index("--b") + 1] == "SKN1":
+            a = p[p.index("--a") + 1].split(",")
+            assert set(a) <= evals and names.index("SKN1") < names.index(p[1]), p
+            same = {x for x in evals if x.split("_", 1)[1] == a[0].split("_", 1)[1]}
+            assert set(a) == same, (a, same)  # every run of that recipe, no seed left out
 
 
 def test_finetune_config_is_the_paper_recipe_with_e4_changes():

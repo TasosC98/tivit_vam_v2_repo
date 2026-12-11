@@ -347,7 +347,42 @@ bash scripts/sky_all.sh stop                            # runner + the running j
 #    At the end: cat logs/sky_all.DONE (every job, hours, On@50 / On@100 per run).
 #    Tested without GPU or data (stub jobs): bash tests/sky_all_test.sh (PC: Git Bash;
 #    server: inside pytest, tests/test_sky_all.py).
+
+# G. THE V2N BASELINE ON OUR SPLIT (user, 2026-12-11: run V2N's public code). V2N's own code
+#    (github.com/yonghyunk1m/V2N, MIT, pinned at a6408c4, 2026-11-14) in its own venv
+#    (~/venvs/v2n, same torch build as ours); our code only writes SKY in its input layout
+#    from OUR loader (pianovam_vision/sky_v2n.py) and scores its MIDI with our metric code.
+#    Data folder + runs next to the SKY data (v2n_sky, v2n_runs); nothing is committed.
+bash scripts/v2n_sky.sh setup                           # once: code, venv, checkpoint, GPU facts
+bash scripts/v2n_sky.sh data                            # data folder + check against our loader
+nohup bash scripts/v2n_sky.sh preprocess > logs/v2n_preprocess.log 2>&1 &   # V2N's own HDF5
+bash scripts/v2n_sky.sh preview                         # crops -> ~/v2n_preview (PC: GATE V1)
+touch logs/v2n_crops.ok                                 # only after the crops were checked
+bash scripts/sky_all.sh start                           # part 6: SKN_smoke, SKN3, (gate V2) SKN1
+touch logs/v2n_train.ok                                 # after the smoke time is accepted
 ```
+
+V2N on SKY (section 3 G; fixed before any V2N result on SKY). What V2N gets is what
+KeyWise gets: the same 724 clips and player split, the same labels (`read_reference`: MIDI on
+the video's clock, key-release offsets) and our keyboard corners. Its recipe is its PianoVAM
+recipe, unchanged (25 fps, 800 x 144 grayscale crop, 1 s windows, S2S ResNet-18 + 3
+Conformer blocks + 4 BiLSTM heads, loss weights 2/1/1/1, AdamW 5e-4, cosine, batch 16,
+100k steps, last checkpoint, thresholds 0.5, ONE run, seed 42 = its default), except what
+the data needs:
+* `dataset.train.split=[train]` (SKY has no ext-train);
+* the 100 px margin below the keyboard (towards the player on PianoVAM) is put into the
+  front corners, scaled to each keyboard (100 x width / 1673, PianoVAM's median width: 85-99
+  px on SKY), because V2N adds it in +y, the wrong way for the turned 240828 camera;
+  `bottom_margin=0`. Corners rounded to whole pixels (V2N's format);
+* `ped_offset` = `key_offset` in the TSV (V2N's labeler uses it only where the two are equal,
+  so the targets are unchanged); training clips without a note on the video are left out
+  (V2N cannot read an empty TSV; none in valid / test, or the build stops);
+* 4 data workers (RAM), no wandb (nothing leaves the server).
+Runs: SKN3 = V2N's released PianoVAM checkpoint zero-shot (cf. SKE3a); SKN1 = V2N trained
+on SKY train. Comparisons: SKE1 (3 runs) vs SKN1 and SKE4 (2 runs) vs SKN1 (`compare_runs`,
+as paper 1's E1 vs V2N). GATE V1 = the crops (A0 left, key backs at the top, the front edge
+and the hands below); GATE V2 = SKN_smoke's time estimate for 100k steps (V2N: about 2 days
+on an RTX 5080), because SKN1 holds the GPU that long (LOPO, if decided, would wait).
 
 Gate 4 job list (`scripts/jobs_sky.txt`, 2026-12-10), in this order, one at a time:
 SKE4 fine-tuning PianoVAM -> SKY (`configs/sky_finetune.yaml` = sky.yaml + the E4 / R3E4
@@ -497,7 +532,8 @@ post-hoc, every choice still on valid):**
   that rule, not for its score. SKE1ens (all three seeds) stays THE SKE1 ensemble result.
 * Proposed, waiting for the user: leave-one-player-out over the five 240828 players (the
   protocol the SKY authors recommend; every model trains on three players of the test
-  camera, chooses on a fourth, tests on the fifth); V2N on our split; robustness variants
+  camera, chooses on a fourth, tests on the fifth); V2N on our split (DECIDED by the user
+  2026-12-11: section 3 G, jobs part 6); robustness variants
   from the literature (grayscale input, random erasing, weight averaging) tried only
   inside that design and chosen on validation.
 
@@ -540,3 +576,23 @@ test averaged rolls unchanged after the evaluation: it read them, no model ran).
   zero-shot 40 @100. Ours, R3 -> SKY: 11-21 @100 with R3's own thresholds (SKR3a, the
   strict zero-shot), 39-50 with thresholds from SKY valid (SKR3b), 63-64 with thresholds +
   one shift from SKY valid (SKR3c).
+
+**SKE1ens23 (part 5, 2026-12-11 19:06; `--verify` OK on valid and test).** SKE1 seeds 2 + 3
+averaged: thresholds 0.80 / 0.50 (P03), On@50 77.8, On@100 80.7, P 90.0 / R 72.1; P04 76.1,
+P06 79.0, P07 78.4. Matched comparison `SKE4ens_vs_SKE1ens23` (seeds 2 + 3 vs 2 + 3):
+SKE4ens better by +3.7 @50 [CI +2.6, +4.8], +5.3 @100 [+4.0, +6.7], onset+offset @50 +1.9
+[+0.8, +3.0], frame +6.5 [+4.9, +8.3]; all significant after Holm. So with the threshold
+problem removed by averaging, fine-tuning from PianoVAM is BETTER than training from
+scratch, the opposite of the single-run SKE4_vs_SKE1 (-7.1). Both are post-hoc variants:
+report them next to the pre-registered single runs, as the explanation of that reversal.
+
+**Leave-one-player-out in the literature (checked 2026-12-11).** Still no paper with
+transcription on SKY (video or audio): the SKY paper names audio and visual transcription
+as uses of the data (its Sec. 6.1) but runs only the Tipiano hand-motion case study: "5-fold
+leave-one-pianist-out" on the "Professional cohort", no validation set mentioned, one
+result per row (Table 6), no player IDs. Its cohort table gives 5 professionals in the
+Professional cohort and 2 + 2 in a Mixed one; with participants.csv (professionals P01-P07;
+220819 = P01, P02 + amateurs P08, P09; 240828 = P03-P07) the five folds are, almost surely,
+P03-P07 = the five players of our test camera. So a LOPO over P03-P07 has the same five
+held-out players as the only SKY experiment published, and it is the protocol the SKY
+authors recommend; the paper does not say it in so many words (no IDs).

@@ -3,7 +3,8 @@
 # training / evaluation / command is replaced by a stub that writes the files the real
 # one writes). Checks: order, one job at a time, skipping finished jobs, the stop at the
 # first failure with logs/sky_all.FAILED, resume after it, logs/sky_all.DONE, input checks,
-# waiting for the GPU / for another job, jobs-file errors, `dry`, `status`, jobs added later.
+# waiting for the GPU / for another job, jobs-file errors, `dry`, `status`, jobs added later,
+# GPU commands (gcmd).
 #
 #   bash tests/sky_all_test.sh          (PC: Git Bash; server: also run by pytest)
 set -uo pipefail
@@ -128,6 +129,19 @@ out="$(sky start 2>&1)"; rc=$?
 check "start refuses (exit 1)" "[ $rc -eq 1 ]"
 check "it names each error" "echo \"\$out\" | grep -q \"unknown kind 'trian'\" && echo \"\$out\" | grep -q 'no config configs/missing.yaml' && echo \"\$out\" | grep -q \"name 'r1' already used\" && echo \"\$out\" | grep -q \"unknown key 'colour=blue'\""
 check "nothing ran" "[ ! -f \"$T/logs/sky_all.log\" ] && [ ! -d \"$T/runs/r1\" ]"
+
+echo "--- 9. gcmd = a command on the GPU: it waits for the GPU, a cmd does not"
+fresh
+cat > "$T/jobs.txt" <<'EOF'
+cmd    c1   results/c1.txt  echo cpu
+gcmd   g1   results/g1.txt  echo gpu
+EOF
+out="$(sky dry 2>&1)"; rc=$?
+check "dry: exit 0, the gcmd listed as a GPU job" "[ $rc -eq 0 ] && echo \"\$out\" | grep -qE 'g1 +gcmd .*GPU'"
+SKY_ALL_FAKE_GPU_FREE_MB=100 sky start >/dev/null 2>&1; rc=$?
+check "GPU nearly full: the cmd ran, the gcmd waited and stopped with the reason" "[ $rc -eq 1 ] && [ -f \"$T/logs/sky_all.d/c1.ok\" ] && [ ! -f \"$T/logs/sky_all.d/g1.ok\" ] && grep -q '^job: g1$' \"$T/logs/sky_all.FAILED\" && grep -q 'the GPU has 100 MiB free' \"$T/logs/sky_all.FAILED\""
+sky start >/dev/null 2>&1; rc=$?
+check "GPU free: the gcmd ran, its output in its file, DONE lists it" "[ $rc -eq 0 ] && grep -q 'fake output of: echo gpu' \"$T/results/g1.txt\" && grep -qE '^g1 +gcmd ' \"$T/logs/sky_all.DONE\""
 
 echo
 if [ "$nfail" -eq 0 ]; then echo "ALL PASSED"; else echo "$nfail CHECK(S) FAILED"; exit 1; fi
