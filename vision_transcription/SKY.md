@@ -471,6 +471,23 @@ last frame, `score_midi` keeps them (31 of the 36714 test notes, 11 clips; SKE1 
 49.02 vs 48.97). `compare_runs` reads `score_midi` files for BOTH sides, so KeyWise and V2N
 are scored on the same notes.
 
+2026-12-12: preflight READY (V2N: 100 steps 69 s, a validation 22 s, the MIDI check ~70 s ->
+one 100k-step training ~21.8 h on the RTX 3090; KeyWise fold epoch 10.1 min, fold evaluation
+4.7 min; everything left ~221 h = 9.2 days); the runner started at 12:25 (START_IF_READY=96).
+**SKN3 (V2N's released PianoVAM checkpoint, zero-shot, its thresholds 0.5), test 332 clips:
+On@50 1.1, On@100 1.7, frame F1 0.9** (P04 0.3 / 0.6 / 0.4, P06 1.6 / 2.6 / 1.2, P07 1.5 /
+1.8 / 1.1). The smoke's zero-shot on valid P03 (same predict code): On@50 24.5. Checked, NOT
+a pipeline error: V2N predicts almost no notes on the test players (P04 64, P06 193, P07 185
+notes for ~12,200 reference notes each), and the few it predicts are mostly right (about
+40-60 % of them match a reference note of the same pitch within +-40 ms, best time shift
+-0.02 to -0.04 s, no pitch shift, mirror or time stretch does better); KeyWise's SKE1s2 on
+the same clips with the same check: 66-67 % of the reference notes matched at shift 0. The
+V2N crops of P03, P04 and P06 (gate V1 pictures) look the same; the two data folders give
+the same P04 scores (smoke on fold P03: On@50 0.3). So the released model is under-confident
+on SKY (very low recall at 0.5), less so on P03, as KeyWise's R3 models with R3's own
+thresholds (SKR3a). A V2N zero-shot with thresholds chosen on SKY valid (as SKR3b; V2N's
+`eval.decoding.onset_threshold` / `frame_threshold`) would be a NEW variant: user's decision.
+
 Gate 4 job list (`scripts/jobs_sky.txt`, 2026-12-10), in this order, one at a time:
 SKE4 fine-tuning PianoVAM -> SKY (`configs/sky_finetune.yaml` = sky.yaml + the E4 / R3E4
 changes: init from `vam_full_s2|s3`, lr 2e-4, 12 epochs, warmup 5 %), seeds 2 and 3, each
