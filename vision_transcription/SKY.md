@@ -381,6 +381,19 @@ touch logs/v2n_crops.ok                                 # only after the crops w
 #    every V2N file, imports its modules and runs its train / val / test augmentations;
 #    `check-data` runs V2N's dataset class on our split and each fold; the smoke also runs
 #    the released checkpoint (= the zeroshot jobs). Nothing had trained; no result changed.
+#    2026-12-12, next preflight (sections 1-4 and the KeyWise steps passed; V2N's dataset class
+#    read our split and all 5 folds): V2N's training crashed at step 2 inside PyTorch's
+#    compiler. V2N's config compiles the model (torch_compile: true); its velocity loss calls
+#    .item() (criterions/multitask.py:147), the value changes every batch, PyTorch compiles
+#    again, and torch 2.6 fails there ("SpeculationLog diverged", a PyTorch bug). Now
+#    TORCHDYNAMO_SUPPRESS_ERRORS=1 (read by torch 2.6, checked in its source): a piece the
+#    compiler cannot handle runs uncompiled -- the same maths, compiling only changes the
+#    speed; not a recipe change -- and is not compiled again; the rest stays compiled. `env`
+#    checks it is on; the smoke lists those pieces ("compiler:" lines) and has a new step 2:
+#    a short training whose segment count is not a multiple of 16, past the end of epoch 1,
+#    because V2N keeps the smaller last batch of each epoch (P03 fold: 11305 x 16 + 2) and the
+#    long run compiles again there, every ~11k steps, which 400 steps never reach. A failed
+#    V2N step now also shows its error lines. Nothing had trained; no result changed.
 
 # H. EVERYTHING LEFT, CHECKED FIRST (user, 2026-12-11: both protocols, one queue for weeks).
 #    Part 6 (V2N on our split) + part 7 (leave-one-player-out: KeyWise and V2N on 5 folds).
@@ -390,8 +403,8 @@ nohup bash scripts/v2n_sky.sh preprocess-lopo > logs/v2n_preprocess_lopo.log 2>&
 #    ends with `same`: by-player crops = the crops checked by eye (gate V1 carries over)
 nohup bash scripts/preflight_v2n_lopo.sh > logs/preflight_v2n_lopo.txt 2>&1 &
 #    ~1-1.5 h: SKY checks, the folds, V2N env + data, disk, then on the GPU with the jobs'
-#    own code: V2N smoke on our split and on fold P03 (400 steps, a restart that must
-#    resume, predict with the trained checkpoint, our scoring, predict + scoring with the
+#    own code: V2N smoke on our split and on fold P03 (400 steps, an epoch end, a restart
+#    that must resume, predict with the trained checkpoint, our scoring, predict + scoring with the
 #    released checkpoint; measures one V2N training), a KeyWise epoch + full evaluation on
 #    fold P03 (calibrate P04, score P03); time of all jobs left. Each GPU step runs even
 #    when another failed (one preflight shows every problem). VERDICT: READY / NOT READY.

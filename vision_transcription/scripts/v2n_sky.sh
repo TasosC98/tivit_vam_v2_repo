@@ -21,10 +21,13 @@
 # (scripts/jobs_sky.txt; GPU jobs of kind gcmd):
 #   smoke [fold config]   does the WHOLE chain work, how long will 100k steps take: 400 steps
 #                         (checkpoints every 100, validation at 200 and 400, V2N's MIDI check
-#                         at 400), a restart that must resume (to 500), V2N's predict with that
-#                         checkpoint on the VALID clips, our collect + scoring, then the same
-#                         predict + scoring with the released checkpoint (= the zeroshot jobs).
-#                         Writes the time of one 100k-step training to logs/v2n_train.hours.
+#                         at 400), a short training whose first epoch ends on a smaller batch
+#                         (as every epoch of the long run does), a restart that must resume (to
+#                         500), V2N's predict with that checkpoint on the VALID clips, our
+#                         collect + scoring, then the same predict + scoring with the released
+#                         checkpoint (= the zeroshot jobs). Lists the pieces of V2N's code that
+#                         PyTorch's compiler runs uncompiled. Writes the time of one 100k-step
+#                         training to logs/v2n_train.hours.
 #   zeroshot <name> [fold config]   V2N's released PianoVAM checkpoint on the test clips,
 #                         threshold 0.5 (their protocol)
 #   train <name> [fold config]      V2N trained on the train clips (their recipe: 100k steps,
@@ -33,7 +36,8 @@
 #                         logs/v2n_train.ok once the time that smoke measured is accepted.
 #   env                   (V2N venv, CPU) versions; every V2N file read by this Python and its
 #                         modules imported; V2N's TrainingArguments and its train / val / test
-#                         augmentations built from its config and run on test clips
+#                         augmentations built from its config and run on test clips; the
+#                         compiler fallback (TORCHDYNAMO_SUPPRESS_ERRORS) is on
 #   check-data            (CPU) both data folders against our loader, their HDF5, the same
 #                         crops; V2N's own dataset class reads train (augmented) / val / test
 #                         segments of our split and of each fold
@@ -54,6 +58,13 @@
 #    2.0.x = the AlbumentationsX of the time of transformers 4.57 (V2N released 2026-08-05
 #    but needs transformers < 5.2 = before 2026-02-16); it runs on our Python 3.10, and every
 #    argument V2N passes exists in it. Its telemetry is off (ALBUMENTATIONS_NO_TELEMETRY).
+# One setting of the environment, not of the recipe: V2N's config compiles the model
+# (torch_compile: true), and with torch 2.6 (ours) PyTorch's compiler crashed at step 2 inside
+# V2N's velocity loss, where the loss calls .item() (criterions/multitask.py, "SpeculationLog
+# diverged", 2026-12-12). TORCHDYNAMO_SUPPRESS_ERRORS=1 makes PyTorch run such a piece
+# uncompiled -- the same maths, compiling only changes the speed -- and keeps the rest compiled.
+# The smoke lists those pieces (WON'T CONVERT) and meets every new compile of the long run:
+# training, validation, the smaller last batch of an epoch, a restart.
 #
 # Settings (environment): V2N_DIR (~/V2N), V2N_VENV (~/venvs/v2n), V2N_SKY (data folder; default
 # v2n_sky next to the SKY data root of configs/sky.yaml), V2N_SKY_LOPO (v2n_sky_lopo next to
@@ -81,6 +92,7 @@ TRAIN_GATE=logs/v2n_train.ok
 HOURS_FILE=logs/v2n_train.hours
 export WANDB_MODE=disabled WANDB_DISABLED=true HYDRA_FULL_ERROR=1
 export ALBUMENTATIONS_NO_TELEMETRY=1 ALBUMENTATIONS_OFFLINE=1   # nothing leaves the server
+export TORCHDYNAMO_SUPPRESS_ERRORS=1          # header: a piece the compiler cannot handle runs uncompiled
 mkdir -p logs results out
 
 say() { echo "=== $(date '+%Y-%m-%d %H:%M') $*"; }
@@ -187,6 +199,10 @@ a = train.build_training_args(cfg)
 print("  TrainingArguments OK: max_steps", a.max_steps, "lr", a.learning_rate, "warmup_ratio", a.warmup_ratio,
       "scheduler", a.lr_scheduler_type, "eval/save every", a.eval_steps, a.save_steps, "bf16", a.bf16,
       "torch_compile", a.torch_compile, "seed", a.seed)
+import torch._dynamo
+assert torch._dynamo.config.suppress_errors, \
+    "TORCHDYNAMO_SUPPRESS_ERRORS is not on (with torch 2.6 V2N's training stops at step 2: header)"
+print("  torch.compile: a piece the compiler cannot handle runs uncompiled (TORCHDYNAMO_SUPPRESS_ERRORS)")
 assert "dataloader" in inspect.signature(transformers.Trainer._wrap_model).parameters, \
     "Trainer._wrap_model has no 'dataloader' argument (V2N's trainer overrides it)"
 from transformers.trainer_utils import get_last_checkpoint  # noqa: F401 (predict / resume)
@@ -343,12 +359,76 @@ do_preview() {
 v2n_train() {                # v2n_train <out> <log> <hydra overrides...>: V2N's training stage
   local out="$1" log="$2"; shift 2
   if ! (cd "$V2N_DIR" && "$VPY" run.py "${HY[@]}" 'stages=[train]' "output_dir=$out" "$@") > "$log" 2>&1; then
-    tail -n 40 "$log"; die "V2N's training failed (log: $log)"
+    fail_log "$log"; die "V2N's training failed (log: $log)"
   fi
+}
+compile_report() {           # compile_report <log>...: the pieces PyTorch's compiler ran uncompiled
+  local n
+  n="$(cat "$@" | grep -c "WON'T CONVERT" || true)"
+  if [ "${n:-0}" -gt 0 ]; then
+    echo "  compiler: ${n} time(s) a piece of V2N's code ran uncompiled (the same maths, header):"
+    grep -h "WON'T CONVERT" "$@" \
+      | awk '{for (i = 1; i < NF; i++) if ($i == "CONVERT") {k = split($(i + 2), p, "/"); print $(i + 1) " in " p[k]; break}}' \
+      | sort | uniq -c \
+      | awk '{c = $1; $1 = ""; print "    " c " x" $0}'
+  else
+    echo "  compiler: every piece of V2N's code compiled"
+  fi
+  if grep -q "torch._dynamo hit config" "$@"; then
+    echo "  compiler: recompile limit reached (that piece runs uncompiled from then on):"
+    grep -h "torch._dynamo hit config" "$@" | sed 's/.*\(torch._dynamo hit config\)/\1/' | sort | uniq -c \
+      | awk '{c = $1; $1 = ""; print "    " c " x" $0}'
+  fi
+  return 0
+}
+fail_log() {                 # fail_log <log>: the end of a failed V2N log and its error lines
+  tail -n 40 "$1"
+  echo "--- error lines of $1:"
+  grep -E "^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception)(:|$)" "$1" | tail -n 5 || true
+}
+v2n_epoch_end() {            # v2n_epoch_end <out> <log>: a short training whose first epoch ends on
+  # a smaller batch, then goes on into epoch 2. V2N keeps the last, smaller batch of each epoch
+  # (P03 fold: 180882 segments = 11305 x 16 + 2), so the 100k-step run meets that batch size
+  # every ~11k steps and the compiler compiles again; 400 steps never get there. Same model,
+  # batch size and code as the jobs; only fewer train segments per clip (the centred 2-7 s of
+  # each clip, a segment every 1 s, instead of the whole clip, a segment every frame), chosen
+  # with V2N's own dataset class so that the count is not a multiple of the batch size.
+  local out="$1" log="$2" line spe
+  local -a f
+  line="$(cd "$V2N_DIR" && "$VPY" - "${HY[@]:1}" <<'EOF' | tail -n 1
+import math, sys
+from hydra import compose, initialize_config_dir
+import train  # V2N's train.py: the dataset class its training uses
+for cov in (2, 3, 4, 5, 6, 7):
+    ov = [f"dataset.train.coverage_seconds={cov}", "dataset.train.segment_stride_frames=25"]
+    with initialize_config_dir(config_dir=sys.argv[1], version_base=None):
+        cfg = compose(config_name="config", overrides=sys.argv[2:] + ov)
+    n = len(train._resolve_dataset_cls(cfg)(cfg, split_key="train"))
+    b = int(cfg.dataset.train.batch_size)
+    if n > b and n % b:
+        print(*ov, n, b, math.ceil(n / b))
+        break
+else:
+    sys.exit("no coverage of 2-7 s gives a smaller last batch")
+EOF
+  )" || die "smoke: could not build the short training set (epoch end)"
+  read -ra f <<< "$line"
+  [ ${#f[@]} -eq 5 ] && [[ "${f[0]}" == dataset.train.coverage_seconds=* ]] && [[ "${f[4]}" =~ ^[0-9]+$ ]] \
+    || die "smoke: could not read the short training set: '$line'"
+  spe="${f[4]}"
+  echo "  ${f[0]#*.*.}: ${f[2]} train segments = $(( f[2] / f[3] )) batches of ${f[3]} + one of $(( f[2] % f[3] ))" \
+       "-> $(( spe + 3 )) steps (epoch 1 ends at step ${spe})"
+  rm -rf "$out"; mkdir -p "$out"
+  v2n_train "$out" "$log" "${f[0]}" "${f[1]}" "train.trainer.max_steps=$(( spe + 3 ))" \
+      "train.trainer.save_steps=$(( spe + 3 ))" "train.trainer.eval_steps=$(( 10 * (spe + 3) ))"
+  python -c "import json, sys; e = json.load(open(sys.argv[1]))['epoch']
+if e <= 1: sys.exit(f'trained only to epoch {e}')
+print(f'  epoch end OK: trained past the smaller batch, to epoch {e:.2f}')" \
+      "$out/checkpoint-$(( spe + 3 ))/trainer_state.json" || die "smoke: the short training did not pass the end of epoch 1 ($log)"
 }
 v2n_predict() {              # v2n_predict <out> <checkpoint> <log>: V2N's predict on dataset.test.split
   if ! (cd "$V2N_DIR" && "$VPY" predict.py "${HY[@]}" "output_dir=$1" "eval.eval_ckpt=$2") > "$3" 2>&1; then
-    tail -n 40 "$3"; die "V2N's predict failed (log: $3)"
+    fail_log "$3"; die "V2N's predict failed (log: $3)"
   fi
 }
 
@@ -359,7 +439,7 @@ do_smoke() {                 # do_smoke [fold config]
   out="$R/smoke${tag}"; lg="logs/v2n_smoke${tag}"
   hy "$cfg" valid
   rm -rf "$out"; mkdir -p "$out"
-  say "smoke${cfg:+ ($cfg)} 1/5: 400 training steps (checkpoints every 100, validation at 200 and 400, V2N's MIDI check at 400) -> $out"
+  say "smoke${cfg:+ ($cfg)} 1/6: 400 training steps (checkpoints every 100, validation at 200 and 400, V2N's MIDI check at 400) -> $out"
   v2n_train "$out" "${lg}_train.log" train.trainer.max_steps=400 train.trainer.eval_steps=200 \
       train.trainer.save_steps=100 train.trainer.save_total_limit=10
   for s in 100 200 300 400; do [ -f "$out/checkpoint-$s/trainer_state.json" ] || die "smoke: no checkpoint-$s"; done
@@ -368,24 +448,33 @@ do_smoke() {                 # do_smoke [fold config]
   t300="$(stat -c %Y "$out/checkpoint-300/trainer_state.json")"; t400="$(stat -c %Y "$out/checkpoint-400/trainer_state.json")"
   pure=$(( t300 - t200 )); e1=$(( t200 - t100 - pure )); e2=$(( t400 - t300 - pure ))
   [ "$e1" -ge 0 ] || e1=0; [ "$e2" -ge 0 ] || e2=0
-  say "smoke 2/5: a restart must resume from checkpoint-400 (to 500), as after a reboot"
+  compile_report "${lg}_train.log"
+  say "smoke 2/6: the end of an epoch (the smaller last batch, then epoch 2), as every ~11k steps of the long run"
+  v2n_epoch_end "${out}_epoch_end" "${lg}_epoch_end.log"
+  compile_report "${lg}_epoch_end.log"
+  rm -rf "${out}_epoch_end"
+  say "smoke 3/6: a restart must resume from checkpoint-400 (to 500), as after a reboot"
   v2n_train "$out" "${lg}_resume.log" train.trainer.max_steps=500 train.trainer.eval_steps=200 \
       train.trainer.save_steps=100 train.trainer.save_total_limit=10
   grep -q "resume checkpoint: .*checkpoint-400" "${lg}_resume.log" || die "smoke: the restart did not resume from checkpoint-400 (${lg}_resume.log)"
   [ -f "$out/checkpoint-500/trainer_state.json" ] || die "smoke: no checkpoint-500 after the restart"
-  say "smoke 3/5: V2N's predict with checkpoint-500 (the 'transcriber.' weights of a trained run) on the valid clips"
+  compile_report "${lg}_resume.log"
+  say "smoke 4/6: V2N's predict with checkpoint-500 (the 'transcriber.' weights of a trained run) on the valid clips"
   v2n_predict "$out" "$out/checkpoint-500" "${lg}_predict.log"
-  say "smoke 4/5: our collect + scoring on the valid clips (500 steps: the numbers mean nothing)"
+  say "smoke 5/6: our collect + scoring on the valid clips (500 steps: the numbers mean nothing)"
   python -m pianovam_vision.sky_v2n collect --config "${cfg:-configs/sky.yaml}" --split valid \
       --pred "$out/eval/pred_midi" --to "$out/collected"
   python -m pianovam_vision.score_midi --config "${cfg:-configs/sky.yaml}" --split valid --pred "$out/collected" \
       > "${lg}_score.txt" 2>&1 || { tail -n 20 "${lg}_score.txt"; die "smoke: scoring failed"; }
   sed -n '/^mean over/,/^Frame F1/p' "${lg}_score.txt" | head -n 8
-  say "smoke 5/5: V2N's released PianoVAM checkpoint (the zeroshot jobs) on the valid clips + our scoring"
+  say "smoke 6/6: V2N's released PianoVAM checkpoint (the zeroshot jobs) on the valid clips + our scoring"
   [ -s "$CKPT" ] || die "no $CKPT: run setup"
   v2n_predict "$out/zeroshot" "$CKPT" "${lg}_zeroshot.log"
-  python -m pianovam_vision.sky_v2n collect --config "${cfg:-configs/sky.yaml}" --split valid       --pred "$out/zeroshot/eval/pred_midi" --to "$out/zeroshot_collected"
-  python -m pianovam_vision.score_midi --config "${cfg:-configs/sky.yaml}" --split valid       --pred "$out/zeroshot_collected" > "${lg}_zeroshot_score.txt" 2>&1       || { tail -n 20 "${lg}_zeroshot_score.txt"; die "smoke: scoring the zero-shot MIDI failed"; }
+  python -m pianovam_vision.sky_v2n collect --config "${cfg:-configs/sky.yaml}" --split valid \
+      --pred "$out/zeroshot/eval/pred_midi" --to "$out/zeroshot_collected"
+  python -m pianovam_vision.score_midi --config "${cfg:-configs/sky.yaml}" --split valid \
+      --pred "$out/zeroshot_collected" > "${lg}_zeroshot_score.txt" 2>&1 \
+      || { tail -n 20 "${lg}_zeroshot_score.txt"; die "smoke: scoring the zero-shot MIDI failed"; }
   sed -n '/^mean over/,/^Frame F1/p' "${lg}_zeroshot_score.txt" | head -n 8
   # one V2N training = STEPS/100 x (100 steps) + STEPS/EVAL_EVERY validations, every second
   # one with the MIDI check (V2N: eval every 500 steps, the callbacks every 2nd evaluation)
@@ -432,6 +521,7 @@ do_train() {                 # do_train <name> [fold config]
   else
     say "${name}: V2N training${cfg:+ ($cfg)}, ${STEPS} steps (resumes from ${last:-nothing}) -> $out (log: $out/train.log)"
     v2n_train "$out" "$out/train.log.$(date +%Y%m%d-%H%M%S)" "train.trainer.max_steps=$STEPS"
+    compile_report "$out"/train.log.*
     last="$(last_step "$out")"
     [ "${last:-0}" -ge "$STEPS" ] || die "${name}: training ended at checkpoint ${last:-none}, not ${STEPS}"
   fi

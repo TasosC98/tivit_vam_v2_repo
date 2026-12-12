@@ -15,9 +15,10 @@
 #     folders against our loader, their HDF5, the by-player crops = the crops checked by eye,
 #     V2N's dataset class on our split and each fold (v2n_sky.sh check-data)
 #  4. disk for what the queue will write (from the sizes of the finished SKY runs)
-#  5. GPU, the same code as the jobs: V2N smoke on our split and on fold P03 (train, restart
-#     that must resume, predict with the trained checkpoint, our scoring, predict + scoring
-#     with the released checkpoint = zeroshot), then a KeyWise epoch + a full evaluation on
+#  5. GPU, the same code as the jobs: V2N smoke on our split and on fold P03 (train, the end of
+#     an epoch, restart that must resume, predict with the trained checkpoint, our scoring,
+#     predict + scoring with the released checkpoint = zeroshot; the pieces PyTorch's compiler
+#     runs uncompiled), then a KeyWise epoch + a full evaluation on
 #     fold P03 (calibrate on P04, score P03, per-clip scores). Each step runs even when
 #     another one failed, so that one preflight shows every problem.
 #  6. the time of everything left (sky_all.sh dry with the measured times) and the VERDICT
@@ -115,7 +116,7 @@ else
   else
     echo "--- 5a. V2N smoke on our split -> logs/preflight_v2n_smoke.log ($(date '+%H:%M'))"
     if bash scripts/v2n_sky.sh smoke > logs/preflight_v2n_smoke.log 2>&1 && grep -q "^SMOKE OK" logs/preflight_v2n_smoke.log; then
-      grep -E "^===|^SMOKE|Onset F1 @50" logs/preflight_v2n_smoke.log
+      grep -E "^===|^SMOKE|^  (compiler|epoch end|coverage_seconds)|^    [0-9]+ x |Onset F1 @50" logs/preflight_v2n_smoke.log
     else
       tail -n 25 logs/preflight_v2n_smoke.log
       problems+=("the V2N smoke on our split failed (section 5a; logs/preflight_v2n_smoke.log, logs/v2n_smoke_*.log)")
@@ -123,7 +124,7 @@ else
     echo "--- 5b. V2N smoke on fold P03 (by-player data, 7 train players, valid P04) -> logs/preflight_v2n_smoke_lopo.log ($(date '+%H:%M'))"
     if bash scripts/v2n_sky.sh smoke configs/sky_lopo_p03.yaml > logs/preflight_v2n_smoke_lopo.log 2>&1 \
        && grep -q "^SMOKE OK" logs/preflight_v2n_smoke_lopo.log; then
-      grep -E "^SMOKE|Onset F1 @50" logs/preflight_v2n_smoke_lopo.log
+      grep -E "^SMOKE|^  (compiler|epoch end|coverage_seconds)|^    [0-9]+ x |Onset F1 @50" logs/preflight_v2n_smoke_lopo.log
       grep -h "train/coverage\|valid/coverage\|\[P0" logs/v2n_smoke_sky_lopo_p03_train.log 2>/dev/null | head -n 3
     else
       tail -n 25 logs/preflight_v2n_smoke_lopo.log

@@ -150,6 +150,70 @@ def test_v2n_setup_installs_what_v2ns_code_needs(tmp_path):
     assert 'for f in "" configs/sky_lopo_p0{3,4,5,6,7}.yaml; do v2n_dataset "$f"; done' in check
 
 
+_FAKE_HYDRA = '''
+import contextlib
+from types import SimpleNamespace as NS
+@contextlib.contextmanager
+def initialize_config_dir(config_dir, version_base=None):
+    yield
+def compose(config_name, overrides):
+    d = dict(o.split("=", 1) for o in overrides if "=" in o)
+    assert d["dataset.train.segment_stride_frames"] == "25" and d["dataset.train.split"] == "[train]", d
+    return NS(dataset=NS(train=NS(batch_size=16, coverage=int(d["dataset.train.coverage_seconds"]))))
+'''
+_FAKE_TRAIN = '''
+import os
+N = {int(k): int(v) for k, v in (p.split(":") for p in os.environ["FAKE_N"].split(","))}
+class DS:
+    def __init__(self, cfg, split_key):
+        assert split_key == "train"
+        self.n = N[cfg.dataset.train.coverage]
+        print(f"[train] {self.n} samples")      # V2N's dataset prints a line too
+    def __len__(self):
+        return self.n
+def _resolve_dataset_cls(cfg):
+    return DS
+'''
+
+
+def test_v2n_smoke_reaches_an_epoch_end_and_the_compiler_fallback_is_on(tmp_path):
+    """With torch 2.6 PyTorch's compiler crashed at step 2 of V2N's training (velocity loss,
+    .item()); TORCHDYNAMO_SUPPRESS_ERRORS=1 runs such a piece uncompiled. The 100k-step run also
+    meets the smaller last batch of every epoch (a new compile) that 400 steps never reach: the
+    smoke trains a short set whose segment count is not a multiple of the batch size, past the
+    end of epoch 1."""
+    import re
+    import sys
+
+    script = (ROOT / "scripts" / "v2n_sky.sh").read_text(encoding="utf-8")
+    assert re.search(r"^export TORCHDYNAMO_SUPPRESS_ERRORS=1\b", script, flags=re.M)
+    env = script[script.index("do_env() {"):script.index("do_setup() {")]
+    assert "torch._dynamo.config.suppress_errors" in env
+    smoke = script[script.index("do_smoke() {"):script.index("do_score() {")]
+    assert smoke.index('v2n_epoch_end "${out}_epoch_end"') < smoke.index('"${lg}_resume.log"')
+    assert smoke.count("compile_report ") == 3
+    pre = (ROOT / "scripts" / "preflight_v2n_lopo.sh").read_text(encoding="utf-8")
+    assert pre.count("^  (compiler|epoch end|coverage_seconds)|^    [0-9]+ x ") == 2
+    # the choice of the short training set, run on a fake V2N (its dataset class gives the count)
+    code = re.search(r"<<'EOF' \| tail -n 1\n(.*?)\nEOF\n", script, flags=re.S).group(1)
+    (tmp_path / "hydra").mkdir()
+    (tmp_path / "hydra" / "__init__.py").write_text(_FAKE_HYDRA, encoding="utf-8")
+    (tmp_path / "train.py").write_text(_FAKE_TRAIN, encoding="utf-8")
+    args = [sys.executable, "-", "cfgdir", "dataset.dataloader.num_workers=4", "dataset.train.split=[train]"]
+
+    def run(counts):
+        e = dict(os.environ, FAKE_N=",".join(f"{c}:{n}" for c, n in zip(range(2, 8), counts)))
+        return subprocess.run(args, input=code, cwd=tmp_path, env=e, capture_output=True, text=True)
+
+    r = run([512, 768, 1000, 5, 6, 7])                    # 2 s, 3 s: whole batches; 4 s: 62 x 16 + 8
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines()[-1] == "dataset.train.coverage_seconds=4 dataset.train.segment_stride_frames=25 1000 16 63"
+    r = run([8, 40, 4, 5, 6, 7])                          # fewer than one batch: not an epoch end
+    assert r.stdout.splitlines()[-1].endswith(" 40 16 3")
+    r = run([32, 48, 64, 80, 96, 112])                    # never a smaller last batch: stop
+    assert r.returncode != 0 and "no coverage" in r.stderr
+
+
 def test_finetune_config_is_the_paper_recipe_with_e4_changes():
     from pianovam_vision.config import load_config
 
