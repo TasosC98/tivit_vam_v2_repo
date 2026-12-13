@@ -413,6 +413,14 @@ bash scripts/sky_all.sh start                           # then status / tail -f 
 #    2026-12-12 (user: "I accept the time for the queue"): run instead as
 #    START_IF_READY=96 nohup bash scripts/preflight_v2n_lopo.sh > logs/preflight_v2n_lopo.txt 2>&1 &
 #    = on READY with at most 96 h (4 days) per V2N training it does the two lines above itself.
+
+# I. PART 8 (valid-calibrated variants, section 4), ONLY after the runner has finished every
+#    job of parts 1-7 (status: every job done, runner not running): a pull while it runs could
+#    change a script under a running job. About 4-5 h (no training).
+git pull
+python -m pytest tests/test_v2n_calibrate.py tests/test_sky_all.py tests/test_sky_lopo.py -q
+bash scripts/sky_all.sh dry                             # part 8 to do, every input there
+bash scripts/sky_all.sh start                           # then status / tail -f logs/sky_all.log
 ```
 
 V2N on SKY (section 3 G; fixed before any V2N result on SKY). What V2N gets is what
@@ -511,10 +519,27 @@ LinearLabeler (lenience 2) gives the frame before the onset the target 0.5, and 
 starts a note at the first frame whose onset probability is > 0.5; SKY's key motion comes
 ~25-34 ms earlier before the label than PianoVAM's (D3), so that frame often passes 0.5. The
 same direction as SKN3 (-20 to -40 ms). SKN1 stays the pre-registered result; +20 ms is
-chosen on test (an upper bound only). SKN1c = SKN1 + one onset time shift chosen on valid P03
-(as SKR3c / SKE3c; the same for KeyWise, SKE1c / SKE4c, for symmetry; the same per fold for
-SKLN1) would be a NEW variant, after the queue (V2N's predictions on P03: GPU, minutes):
-user's decision.
+chosen on test (an upper bound only).
+
+Part 8 (user's OK, 2026-12-13, fixed before any of its results; `scripts/jobs_sky.txt`, at the
+END of the queue: the server pulls only after every earlier job is done). Named post-hoc
+variants; the pre-registered runs stay as they are. NO training and NO change to any model or
+its outputs, only how the outputs are decoded, chosen on valid (P03; per LOPO fold the fold's
+valid player), test never chooses:
+* **c** = KeyWise + its timing calibration (`calibrate --timing`: onset rule first / centroid,
+  one time shift for all keys, then an extra one for black keys; shifts +-0.10 s as SKE3c) on
+  the run's saved outputs (no GPU): SKE1c (3 runs), SKE4c (2), SKL1c / SKL4c per fold, pooled.
+* **SKN1c / SKLN1c** = V2N's trained run (thresholds 0.5): its own test notes moved by one time
+  shift (+ a black-key shift) chosen on valid by the same search (`v2n_calibrate shift`) on
+  V2N's valid MIDI (checkpoint-100000 on the valid clips; V2N's onset rule stays its own).
+* **SKN3b / SKLN3b** = V2N's released checkpoint with thresholds chosen on valid (as SKR3b):
+  V2N's predict on valid keeps the probabilities its decoder reads (`scripts/v2n_probs.py`;
+  each file must decode again to exactly V2N's notes), V2N's own decoder at each threshold pair,
+  `calibrate`'s search and target (full_f1), our metric (`v2n_calibrate thresholds`); then
+  V2N's own predict on test with the chosen pair.
+* comparisons: SKE1c vs SKE1, SKE4c vs SKE4 (does the timing calibration help KeyWise?), SKE1c
+  / SKE4c vs SKN1c (both sides timing-calibrated on valid); the same on the LOPO pool.
+The user reports KeyWise only (V2N = how the other model behaves on SKY, not in the paper).
 
 Gate 4 job list (`scripts/jobs_sky.txt`, 2026-12-10), in this order, one at a time:
 SKE4 fine-tuning PianoVAM -> SKY (`configs/sky_finetune.yaml` = sky.yaml + the E4 / R3E4

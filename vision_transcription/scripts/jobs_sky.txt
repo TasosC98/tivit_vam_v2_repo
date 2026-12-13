@@ -208,6 +208,86 @@ cmd    SKLN1_lopo  results/SKLN1_lopo.txt  python -m pianovam_vision.merge_folds
 cmd    SKL1_vs_SKLN1  results/SKL1_vs_SKLN1_lopo.txt  python paper/compare_runs.py --results results --a SKL1_lopo,SKL1s2_lopo,SKL1s3_lopo --b SKLN1_lopo
 cmd    SKL4_vs_SKLN1  results/SKL4_vs_SKLN1_lopo.txt  python paper/compare_runs.py --results results --a SKL4s2_lopo,SKL4s3_lopo --b SKLN1_lopo
 #
+# ---- notes, part 8: added 2026-12-13 AFTER the SKN1 result (SKY.md section 4: V2N's notes come
+# ~20 ms early on test, KeyWise's are centred), on the user's OK. Named variants, reported as
+# post-hoc next to the pre-registered runs, which stay as they are. NO training and NO change
+# to any model or its outputs: only how the outputs are decoded, chosen on valid (P03; in the
+# part-7 folds the fold's valid player); test never chooses. Added to the END of the queue:
+# git pull on the server only after every job above is done, then start the runner again.
+# c = + KeyWise's timing calibration (calibrate --timing: onset rule, one time shift for all
+#     keys, then an extra one for black keys; shifts +-0.10 s as SKE3c) on the run's saved
+#     outputs (rolls=: no GPU); the thresholds are chosen again on the same outputs (= the run's).
+# SKN1c = SKN1's own test notes moved by one time shift (+ a black-key shift) chosen on valid by
+#     the same search on V2N's valid MIDI (V2N's onset rule stays its own: no centroid).
+# SKN3b = V2N's released checkpoint with thresholds chosen on valid (as SKR3b): V2N's own
+#     decoder on the probabilities its predict saved (each checked to give V2N's own notes),
+#     calibrate's search, our metric; then V2N's predict on test with the chosen thresholds.
+eval   SKE1c_sky_full        configs/sky.yaml           runs/sky_full/best.pt         full_f1  rolls=SKE1_sky_full timing=-0.10:0.10:0.01
+eval   SKE1cs2_sky_full      configs/sky.yaml           runs/sky_full_s2/best.pt      full_f1  rolls=SKE1s2_sky_full timing=-0.10:0.10:0.01
+eval   SKE1cs3_sky_full      configs/sky.yaml           runs/sky_full_s3/best.pt      full_f1  rolls=SKE1s3_sky_full timing=-0.10:0.10:0.01
+eval   SKE4cs2_sky_finetune  configs/sky_finetune.yaml  runs/sky_finetune_s2/best.pt  full_f1  rolls=SKE4s2_sky_finetune timing=-0.10:0.10:0.01
+eval   SKE4cs3_sky_finetune  configs/sky_finetune.yaml  runs/sky_finetune_s3/best.pt  full_f1  rolls=SKE4s3_sky_finetune timing=-0.10:0.10:0.01
+gcmd   SKN1c   results/SKN1c_v2n.txt   bash scripts/v2n_sky.sh train-shift SKN1c SKN1
+gcmd   SKN3b   results/SKN3b_v2n.txt   bash scripts/v2n_sky.sh zeroshot-thr SKN3b
+cmd    SKE1c_vs_SKE1   results/SKE1c_vs_SKE1_sky.txt   python paper/compare_runs.py --results results --a SKE1c_sky_full,SKE1cs2_sky_full,SKE1cs3_sky_full --b SKE1_sky_full,SKE1s2_sky_full,SKE1s3_sky_full
+cmd    SKE4c_vs_SKE4   results/SKE4c_vs_SKE4_sky.txt   python paper/compare_runs.py --results results --a SKE4cs2_sky_finetune,SKE4cs3_sky_finetune --b SKE4s2_sky_finetune,SKE4s3_sky_finetune
+cmd    SKE1c_vs_SKN1c  results/SKE1c_vs_SKN1c_sky.txt  python paper/compare_runs.py --results results --a SKE1c_sky_full,SKE1cs2_sky_full,SKE1cs3_sky_full --b SKN1c
+cmd    SKE4c_vs_SKN1c  results/SKE4c_vs_SKN1c_sky.txt  python paper/compare_runs.py --results results --a SKE4cs2_sky_finetune,SKE4cs3_sky_finetune --b SKN1c
+# the same per LOPO fold (the fold's valid player chooses), pooled as in part 7
+# fold P03
+eval   SKL1c_p03     configs/sky_lopo_p03.yaml      runs/lopo_p03_s1/best.pt     full_f1  rolls=SKL1_p03 timing=-0.10:0.10:0.01
+eval   SKL1cs2_p03   configs/sky_lopo_p03.yaml      runs/lopo_p03_s2/best.pt     full_f1  rolls=SKL1s2_p03 timing=-0.10:0.10:0.01
+eval   SKL1cs3_p03   configs/sky_lopo_p03.yaml      runs/lopo_p03_s3/best.pt     full_f1  rolls=SKL1s3_p03 timing=-0.10:0.10:0.01
+eval   SKL4cs2_p03   configs/sky_lopo_p03_ft.yaml   runs/lopo_ft_p03_s2/best.pt  full_f1  rolls=SKL4s2_p03 timing=-0.10:0.10:0.01
+eval   SKL4cs3_p03   configs/sky_lopo_p03_ft.yaml   runs/lopo_ft_p03_s3/best.pt  full_f1  rolls=SKL4s3_p03 timing=-0.10:0.10:0.01
+# fold P04
+eval   SKL1c_p04     configs/sky_lopo_p04.yaml      runs/lopo_p04_s1/best.pt     full_f1  rolls=SKL1_p04 timing=-0.10:0.10:0.01
+eval   SKL1cs2_p04   configs/sky_lopo_p04.yaml      runs/lopo_p04_s2/best.pt     full_f1  rolls=SKL1s2_p04 timing=-0.10:0.10:0.01
+eval   SKL1cs3_p04   configs/sky_lopo_p04.yaml      runs/lopo_p04_s3/best.pt     full_f1  rolls=SKL1s3_p04 timing=-0.10:0.10:0.01
+eval   SKL4cs2_p04   configs/sky_lopo_p04_ft.yaml   runs/lopo_ft_p04_s2/best.pt  full_f1  rolls=SKL4s2_p04 timing=-0.10:0.10:0.01
+eval   SKL4cs3_p04   configs/sky_lopo_p04_ft.yaml   runs/lopo_ft_p04_s3/best.pt  full_f1  rolls=SKL4s3_p04 timing=-0.10:0.10:0.01
+# fold P05
+eval   SKL1c_p05     configs/sky_lopo_p05.yaml      runs/lopo_p05_s1/best.pt     full_f1  rolls=SKL1_p05 timing=-0.10:0.10:0.01
+eval   SKL1cs2_p05   configs/sky_lopo_p05.yaml      runs/lopo_p05_s2/best.pt     full_f1  rolls=SKL1s2_p05 timing=-0.10:0.10:0.01
+eval   SKL1cs3_p05   configs/sky_lopo_p05.yaml      runs/lopo_p05_s3/best.pt     full_f1  rolls=SKL1s3_p05 timing=-0.10:0.10:0.01
+eval   SKL4cs2_p05   configs/sky_lopo_p05_ft.yaml   runs/lopo_ft_p05_s2/best.pt  full_f1  rolls=SKL4s2_p05 timing=-0.10:0.10:0.01
+eval   SKL4cs3_p05   configs/sky_lopo_p05_ft.yaml   runs/lopo_ft_p05_s3/best.pt  full_f1  rolls=SKL4s3_p05 timing=-0.10:0.10:0.01
+# fold P06
+eval   SKL1c_p06     configs/sky_lopo_p06.yaml      runs/lopo_p06_s1/best.pt     full_f1  rolls=SKL1_p06 timing=-0.10:0.10:0.01
+eval   SKL1cs2_p06   configs/sky_lopo_p06.yaml      runs/lopo_p06_s2/best.pt     full_f1  rolls=SKL1s2_p06 timing=-0.10:0.10:0.01
+eval   SKL1cs3_p06   configs/sky_lopo_p06.yaml      runs/lopo_p06_s3/best.pt     full_f1  rolls=SKL1s3_p06 timing=-0.10:0.10:0.01
+eval   SKL4cs2_p06   configs/sky_lopo_p06_ft.yaml   runs/lopo_ft_p06_s2/best.pt  full_f1  rolls=SKL4s2_p06 timing=-0.10:0.10:0.01
+eval   SKL4cs3_p06   configs/sky_lopo_p06_ft.yaml   runs/lopo_ft_p06_s3/best.pt  full_f1  rolls=SKL4s3_p06 timing=-0.10:0.10:0.01
+# fold P07
+eval   SKL1c_p07     configs/sky_lopo_p07.yaml      runs/lopo_p07_s1/best.pt     full_f1  rolls=SKL1_p07 timing=-0.10:0.10:0.01
+eval   SKL1cs2_p07   configs/sky_lopo_p07.yaml      runs/lopo_p07_s2/best.pt     full_f1  rolls=SKL1s2_p07 timing=-0.10:0.10:0.01
+eval   SKL1cs3_p07   configs/sky_lopo_p07.yaml      runs/lopo_p07_s3/best.pt     full_f1  rolls=SKL1s3_p07 timing=-0.10:0.10:0.01
+eval   SKL4cs2_p07   configs/sky_lopo_p07_ft.yaml   runs/lopo_ft_p07_s2/best.pt  full_f1  rolls=SKL4s2_p07 timing=-0.10:0.10:0.01
+eval   SKL4cs3_p07   configs/sky_lopo_p07_ft.yaml   runs/lopo_ft_p07_s3/best.pt  full_f1  rolls=SKL4s3_p07 timing=-0.10:0.10:0.01
+# V2N per fold (GPU: the valid player's clips, minutes)
+gcmd   SKLN1c_p03  results/SKLN1c_p03_v2n.txt  bash scripts/v2n_sky.sh train-shift SKLN1c_p03 SKLN1_p03 configs/sky_lopo_p03.yaml
+gcmd   SKLN1c_p04  results/SKLN1c_p04_v2n.txt  bash scripts/v2n_sky.sh train-shift SKLN1c_p04 SKLN1_p04 configs/sky_lopo_p04.yaml
+gcmd   SKLN1c_p05  results/SKLN1c_p05_v2n.txt  bash scripts/v2n_sky.sh train-shift SKLN1c_p05 SKLN1_p05 configs/sky_lopo_p05.yaml
+gcmd   SKLN1c_p06  results/SKLN1c_p06_v2n.txt  bash scripts/v2n_sky.sh train-shift SKLN1c_p06 SKLN1_p06 configs/sky_lopo_p06.yaml
+gcmd   SKLN1c_p07  results/SKLN1c_p07_v2n.txt  bash scripts/v2n_sky.sh train-shift SKLN1c_p07 SKLN1_p07 configs/sky_lopo_p07.yaml
+gcmd   SKLN3b_p03  results/SKLN3b_p03_v2n.txt  bash scripts/v2n_sky.sh zeroshot-thr SKLN3b_p03 configs/sky_lopo_p03.yaml
+gcmd   SKLN3b_p04  results/SKLN3b_p04_v2n.txt  bash scripts/v2n_sky.sh zeroshot-thr SKLN3b_p04 configs/sky_lopo_p04.yaml
+gcmd   SKLN3b_p05  results/SKLN3b_p05_v2n.txt  bash scripts/v2n_sky.sh zeroshot-thr SKLN3b_p05 configs/sky_lopo_p05.yaml
+gcmd   SKLN3b_p06  results/SKLN3b_p06_v2n.txt  bash scripts/v2n_sky.sh zeroshot-thr SKLN3b_p06 configs/sky_lopo_p06.yaml
+gcmd   SKLN3b_p07  results/SKLN3b_p07_v2n.txt  bash scripts/v2n_sky.sh zeroshot-thr SKLN3b_p07 configs/sky_lopo_p07.yaml
+# pooled over the five folds, and the comparisons (CPU)
+cmd    SKL1c_lopo  results/SKL1c_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKL1c_lopo --folds SKL1c_p03,SKL1c_p04,SKL1c_p05,SKL1c_p06,SKL1c_p07
+cmd    SKL1cs2_lopo  results/SKL1cs2_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKL1cs2_lopo --folds SKL1cs2_p03,SKL1cs2_p04,SKL1cs2_p05,SKL1cs2_p06,SKL1cs2_p07
+cmd    SKL1cs3_lopo  results/SKL1cs3_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKL1cs3_lopo --folds SKL1cs3_p03,SKL1cs3_p04,SKL1cs3_p05,SKL1cs3_p06,SKL1cs3_p07
+cmd    SKL4cs2_lopo  results/SKL4cs2_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKL4cs2_lopo --folds SKL4cs2_p03,SKL4cs2_p04,SKL4cs2_p05,SKL4cs2_p06,SKL4cs2_p07
+cmd    SKL4cs3_lopo  results/SKL4cs3_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKL4cs3_lopo --folds SKL4cs3_p03,SKL4cs3_p04,SKL4cs3_p05,SKL4cs3_p06,SKL4cs3_p07
+cmd    SKLN1c_lopo  results/SKLN1c_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKLN1c_lopo --folds SKLN1c_p03,SKLN1c_p04,SKLN1c_p05,SKLN1c_p06,SKLN1c_p07
+cmd    SKLN3b_lopo  results/SKLN3b_lopo.txt  python -m pianovam_vision.merge_folds --results results --out SKLN3b_lopo --folds SKLN3b_p03,SKLN3b_p04,SKLN3b_p05,SKLN3b_p06,SKLN3b_p07
+cmd    SKL1c_vs_SKL1    results/SKL1c_vs_SKL1_lopo.txt    python paper/compare_runs.py --results results --a SKL1c_lopo,SKL1cs2_lopo,SKL1cs3_lopo --b SKL1_lopo,SKL1s2_lopo,SKL1s3_lopo
+cmd    SKL4c_vs_SKL4    results/SKL4c_vs_SKL4_lopo.txt    python paper/compare_runs.py --results results --a SKL4cs2_lopo,SKL4cs3_lopo --b SKL4s2_lopo,SKL4s3_lopo
+cmd    SKL1c_vs_SKLN1c  results/SKL1c_vs_SKLN1c_lopo.txt  python paper/compare_runs.py --results results --a SKL1c_lopo,SKL1cs2_lopo,SKL1cs3_lopo --b SKLN1c_lopo
+cmd    SKL4c_vs_SKLN1c  results/SKL4c_vs_SKLN1c_lopo.txt  python paper/compare_runs.py --results results --a SKL4cs2_lopo,SKL4cs3_lopo --b SKLN1c_lopo
+#
 # ---- optional (decided at gate 4; uncomment to add -- the runner reads this file again
 # before every job, so they can be added while it runs). Paper-1 ablations on SKY:
 # SKA1 = one global strip model (no tiles), SKE7 = KeyWise + velocity head (named variants).

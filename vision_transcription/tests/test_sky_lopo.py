@@ -120,7 +120,9 @@ def test_part7_pools_after_the_folds_and_compares_after_the_pools():
         made[p[4] if p[0] == "train" else p[1]] = i
     merges = {p[p.index("--out") + 1]: (i, p) for i, p in enumerate(jobs)
               if p[0] == "cmd" and "pianovam_vision.merge_folds" in p}
-    recipes = ["SKL1", "SKL1s2", "SKL1s3", "SKL4s2", "SKL4s3", "SKL1ens", "SKL1ens23", "SKL4ens", "SKLN3", "SKLN1"]
+    recipes = ["SKL1", "SKL1s2", "SKL1s3", "SKL4s2", "SKL4s3", "SKL1ens", "SKL1ens23", "SKL4ens", "SKLN3", "SKLN1",
+               # part 8 (SKY.md): the valid-calibrated variants, pooled the same way
+               "SKL1c", "SKL1cs2", "SKL1cs3", "SKL4cs2", "SKL4cs3", "SKLN1c", "SKLN3b"]
     assert sorted(merges) == sorted(f"{r}_lopo" for r in recipes)
     for r in recipes:
         i, p = merges[f"{r}_lopo"]

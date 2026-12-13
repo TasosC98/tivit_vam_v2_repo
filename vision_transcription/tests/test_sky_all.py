@@ -89,17 +89,24 @@ def test_v2n_jobs_use_the_script_and_the_preregistered_runs():
     jobs = list(_jobs())
     names = [p[1] for p in jobs]
     script = (ROOT / "scripts" / "v2n_sky.sh").read_text(encoding="utf-8")
-    stages = set(re.findall(r"^  ([a-z]+)\)\s", script, flags=re.M))
+    stages = set(re.findall(r"^  ([a-z-]+)\)\s", script, flags=re.M))
     pre = (ROOT / "scripts" / "preflight_v2n_lopo.sh").read_text(encoding="utf-8")
     assert "v2n_sky.sh smoke >" in pre and "v2n_sky.sh smoke configs/sky_lopo_p03.yaml" in pre
     v2n = [p for p in jobs if p[0] == "gcmd"]
     assert [p[1] for p in v2n][:2] == ["SKN3", "SKN1"]
-    assert {p[1] for p in v2n[2:]} == {f"SKLN{k}_p0{t}" for k in (1, 3) for t in range(3, 8)}
+    folds = [f"_p0{t}" for t in range(3, 8)]
+    assert {p[1] for p in v2n[2:]} == ({f"SKLN{k}{f}" for k in ("1", "3", "1c", "3b") for f in folds}
+                                       | {"SKN1c", "SKN3b"})
     for p in v2n:
         assert p[3:5] == ["bash", "scripts/v2n_sky.sh"] and p[5] in stages and p[5] != "smoke", p
-        if p[5] in ("zeroshot", "train"):
-            assert p[6] == p[1], p            # the stage writes results/<job name>_vs_baseline.csv
+        assert p[6] == p[1], p                # the stage writes results/<job name>_vs_baseline.csv
+        if p[5] in ("zeroshot", "train", "zeroshot-thr"):
             assert p[7:] == [] or (len(p) == 8 and (ROOT / p[7]).exists()), p   # optional fold config
+        else:                                 # train-shift <name> <trained run> [fold config]
+            assert p[5] == "train-shift", p
+            base = [q for q in v2n if q[1] == p[7]]
+            assert len(base) == 1 and base[0][5] == "train" and base[0][7:] == p[8:], p
+            assert names.index(p[7]) < names.index(p[1]), p
     evals = {p[4] for p in jobs if p[0] == "train"}
     for p in jobs:
         if p[0] == "cmd" and "--b" in p and p[p.index("--b") + 1] == "SKN1":
@@ -107,6 +114,45 @@ def test_v2n_jobs_use_the_script_and_the_preregistered_runs():
             assert set(a) <= evals and names.index("SKN1") < names.index(p[1]), p
             same = {x for x in evals if x.split("_", 1)[1] == a[0].split("_", 1)[1]}
             assert set(a) == same, (a, same)  # every run of that recipe, no seed left out
+
+
+def test_part8_variants_reuse_the_outputs_of_their_run_and_cover_every_run():
+    """Part 8 (SKY.md): every c evaluation re-decodes the SAVED outputs of one earlier
+    evaluation with the same checkpoint and config (else calibrate would run the model again
+    and delete those outputs), with KeyWise's timing calibration on SKE3c's grid; every run of
+    SKE1 / SKE4 and of each LOPO recipe gets one, and the comparisons use all of them."""
+    jobs = list(_jobs())
+    names = [p[1] for p in jobs]
+    src = {p[4]: (p[3], f"runs/{p[1]}/best.pt", p[1]) for p in jobs if p[0] == "train"}
+    src.update({p[1]: (p[2], p[3], p[1]) for p in jobs if p[0] == "eval"})
+    c_evals = [p for p in jobs if p[0] == "eval" and any(k.startswith("timing=") for k in p[5:])
+               and not p[1].startswith("SKR3c")]
+    for p in c_evals:
+        rolls = [k[len("rolls="):] for k in p[5:] if k.startswith("rolls=")]
+        assert len(rolls) == 1 and rolls[0] in src, p
+        config, ckpt, job = src[rolls[0]]
+        assert (p[2], p[3]) == (config, ckpt), p
+        assert "timing=-0.10:0.10:0.01" in p and not any(k.startswith(("data=", "ov=", "from=")) for k in p[5:]), p
+        assert names.index(job) < names.index(p[1]), p
+        assert p[1] == rolls[0][:4] + "c" + rolls[0][4:], p      # SKE1s2_sky_full -> SKE1cs2_sky_full
+    runs = {p[4] for p in jobs if p[0] == "train"}                # every KeyWise run has its c variant
+    assert sorted(k for p in c_evals for k in p[5:] if k.startswith("rolls=")) == sorted(f"rolls={r}" for r in runs)
+    n_cmp = 0
+    for p in jobs:                            # comparisons: ALL c runs of a recipe (no seed left out)
+        if p[0] != "cmd" or "paper/compare_runs.py" not in p:
+            continue
+        a = p[p.index("--a") + 1].split(",")
+        b = p[p.index("--b") + 1].split(",")
+        if a[0][4:5] != "c":
+            continue
+        n_cmp += 1
+        family = {n for n in names if n[:5] == a[0][:5] and n.split("_", 1)[1] == a[0].split("_", 1)[1]}
+        assert set(a) == family and all(names.index(x) < names.index(p[1]) for x in a), (p, family)
+        if not b[0].startswith(("SKN", "SKLN")):              # c vs the same runs without it
+            assert b == [x[:4] + x[5:] for x in a], p
+        else:
+            assert b in (["SKN1c"], ["SKLN1c_lopo"]), p
+    assert n_cmp == 8
 
 
 def test_v2n_setup_installs_what_v2ns_code_needs(tmp_path):

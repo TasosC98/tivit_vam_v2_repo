@@ -34,6 +34,17 @@
 #                         last checkpoint, threshold 0.5, seed 42 = HF default), then the test
 #                         clips; resumes by itself. Waits for a second OK (gate V2): touch
 #                         logs/v2n_train.ok once the time that smoke measured is accepted.
+#   zeroshot-thr <name> [fold config]   (part 8, SKN3b) the released checkpoint with its
+#                         thresholds chosen on the VALID clips, as KeyWise's calibrate chooses
+#                         them: V2N's predict on valid keeps the probabilities its decoder reads
+#                         (scripts/v2n_probs.py; each must decode again to V2N's own notes), V2N's
+#                         decoder at each threshold pair, our metric (pianovam_vision/v2n_calibrate),
+#                         then V2N's predict on test with the chosen pair
+#   train-shift <name> <trained run> [fold config]   (part 8, SKN1c) the trained run's last
+#                         checkpoint on the VALID clips (threshold 0.5), one time shift (and a
+#                         black-key shift) chosen there as KeyWise's calibrate --timing chooses
+#                         it, then the run's own test MIDI shifted by it (no new test prediction)
+#   Both change nothing in V2N's network or weights, only what is done with its outputs.
 #   env                   (V2N venv, CPU) versions; every V2N file read by this Python and its
 #                         modules imported; V2N's TrainingArguments and its train / val / test
 #                         augmentations built from its config and run on test clips; the
@@ -426,10 +437,17 @@ if e <= 1: sys.exit(f'trained only to epoch {e}')
 print(f'  epoch end OK: trained past the smaller batch, to epoch {e:.2f}')" \
       "$out/checkpoint-$(( spe + 3 ))/trainer_state.json" || die "smoke: the short training did not pass the end of epoch 1 ($log)"
 }
-v2n_predict() {              # v2n_predict <out> <checkpoint> <log>: V2N's predict on dataset.test.split
-  if ! (cd "$V2N_DIR" && "$VPY" predict.py "${HY[@]}" "output_dir=$1" "eval.eval_ckpt=$2") > "$3" 2>&1; then
+v2n_predict() {              # v2n_predict <out> <checkpoint> <log> [overrides]: V2N's predict on dataset.test.split
+  if ! (cd "$V2N_DIR" && "$VPY" predict.py "${HY[@]}" "output_dir=$1" "eval.eval_ckpt=$2" "${@:4}") > "$3" 2>&1; then
     fail_log "$3"; die "V2N's predict failed (log: $3)"
   fi
+}
+v2n_probs_predict() {        # v2n_probs_predict <out> <checkpoint> <log>: the same + its probabilities -> <out>/probs
+  if ! (cd "$V2N_DIR" && "$VPY" "$REPO/scripts/v2n_probs.py" predict "$1/probs" "${HY[@]:1}" \
+          "output_dir=$1" "eval.eval_ckpt=$2") > "$3" 2>&1; then
+    fail_log "$3"; die "V2N's predict (keeping its probabilities) failed (log: $3)"
+  fi
+  tail -n 1 "$3"
 }
 
 do_smoke() {                 # do_smoke [fold config]
@@ -530,6 +548,62 @@ do_train() {                 # do_train <name> [fold config]
   do_score "$name" "$out/eval/pred_midi" "${cfg:-configs/sky.yaml}"
 }
 
+# ---- part 8 (SKY.md): valid-calibrated variants. The model and its outputs stay V2N's; only
+# the thresholds (zeroshot-thr) or the note times (train-shift) are chosen, on valid.
+score_dir() {                # score_dir <name> <config>: out/<name>_test -> results/<name>_test.txt + .csv
+  python -m pianovam_vision.score_midi --config "$2" --split test --pred "out/${1}_test" \
+      --csv "results/${1}_vs_baseline.csv" > "results/${1}_test.txt"
+  say "${1}: SKY test (mean over clips, our metric code, $2) -> results/${1}_test.txt"
+  grep -A12 -iE "mean over|^metric|onset" "results/${1}_test.txt" | head -n 20 || true
+}
+
+do_zeroshot_thr() {          # do_zeroshot_thr <name> [fold config]
+  local name="${1:?name}" cfg="${2:-}" out line
+  gate; paths; need_v2n
+  [ -s "$CKPT" ] || die "no $CKPT: run setup"
+  out="$R/$name"
+  hy "$cfg" valid
+  say "${name}: V2N's PianoVAM checkpoint on the VALID clips${cfg:+ of $cfg}, keeping the probabilities its decoder reads -> $out/valid"
+  rm -rf "$out/valid"
+  v2n_probs_predict "$out/valid" "$CKPT" "logs/${name}_valid.log"
+  say "${name}: thresholds chosen on valid (V2N's decoder, our metric, calibrate's search) -> results/${name}_calibrate.txt"
+  python -m pianovam_vision.v2n_calibrate thresholds --config "${cfg:-configs/sky.yaml}" --split valid \
+      --probs "$out/valid/probs" --work "$out/valid/grid" --v2n-python "$VPY" --v2n-dir "$V2N_DIR" \
+      --v2n-config "$V2N_DIR/configs/oofv_1s" > "results/${name}_calibrate.txt" 2>&1 \
+    || { tail -n 30 "results/${name}_calibrate.txt"; die "${name}: the threshold choice failed"; }
+  line="$(grep -E '^eval\.decoding\.onset_threshold=' "results/${name}_calibrate.txt" | tail -n 1 || true)"
+  [[ "$line" =~ ^eval\.decoding\.onset_threshold=[0-9.]+\ eval\.decoding\.frame_threshold=[0-9.]+$ ]] \
+    || die "${name}: no thresholds at the end of results/${name}_calibrate.txt: '$line'"
+  sed -n '/=== best settings/,$p' "results/${name}_calibrate.txt"
+  rm -rf "$out/valid/grid"
+  hy "$cfg" test
+  say "${name}: V2N's predict on the test clips with ${line}"
+  # shellcheck disable=SC2086   # the two overrides: split on purpose
+  v2n_predict "$out" "$CKPT" "logs/${name}_predict.log" $line
+  do_score "$name" "$out/eval/pred_midi" "${cfg:-configs/sky.yaml}"
+}
+
+do_train_shift() {           # do_train_shift <name> <trained run> [fold config]
+  local name="${1:?name}" base="${2:?trained run}" cfg="${3:-}" last
+  gate; paths; need_v2n
+  last="$(last_step "$R/$base")"
+  [ "${last:-0}" -ge "$STEPS" ] || die "${name}: $R/$base is not trained to ${STEPS} steps (checkpoint ${last:-none})"
+  [ -d "out/${base}_test" ] || die "${name}: no out/${base}_test (job ${base} must run first)"
+  hy "$cfg" valid
+  say "${name}: ${base}'s last checkpoint (checkpoint-${last}) on the VALID clips${cfg:+ of $cfg} (thresholds 0.5) -> $R/${name}_valid"
+  v2n_predict "$R/${name}_valid" "$R/$base/checkpoint-${last}" "logs/${name}_valid_predict.log"
+  python -m pianovam_vision.sky_v2n collect --config "${cfg:-configs/sky.yaml}" --split valid \
+      --pred "$R/${name}_valid/eval/pred_midi" --to "out/${name}_valid"
+  say "${name}: one time shift chosen on valid (calibrate --timing's search), applied to out/${base}_test -> out/${name}_test"
+  rm -rf "out/${name}_test"
+  python -m pianovam_vision.v2n_calibrate shift --config "${cfg:-configs/sky.yaml}" --split valid \
+      --pred "out/${name}_valid" --apply "out/${base}_test" --to "out/${name}_test" \
+      > "results/${name}_calibrate.txt" 2>&1 \
+    || { tail -n 30 "results/${name}_calibrate.txt"; die "${name}: the time-shift choice failed"; }
+  grep -E "^best timing|^NOTE|MIDI files of" "results/${name}_calibrate.txt" || true
+  score_dir "$name" "${cfg:-configs/sky.yaml}"
+}
+
 case "${1:-}" in
   setup)      do_setup;;
   env)        do_env;;
@@ -542,6 +616,8 @@ case "${1:-}" in
   smoke)      do_smoke "${2:-}";;
   zeroshot)   do_zeroshot "${2:-}" "${3:-}";;
   train)      do_train "${2:-}" "${3:-}";;
+  zeroshot-thr) do_zeroshot_thr "${2:-}" "${3:-}";;
+  train-shift)  do_train_shift "${2:-}" "${3:-}" "${4:-}";;
   score)      paths; do_score "${2:?name}" "${3:?pred_midi folder}" "${4:-}";;
-  *) echo "usage: bash scripts/v2n_sky.sh setup|env|data|data-lopo|preprocess|preprocess-lopo|preview|check-data|smoke [fold]|zeroshot <name> [fold]|train <name> [fold]|score <name> <pred_midi> [config]"; exit 2;;
+  *) echo "usage: bash scripts/v2n_sky.sh setup|env|data|data-lopo|preprocess|preprocess-lopo|preview|check-data|smoke [fold]|zeroshot <name> [fold]|train <name> [fold]|zeroshot-thr <name> [fold]|train-shift <name> <trained run> [fold]|score <name> <pred_midi> [config]"; exit 2;;
 esac
