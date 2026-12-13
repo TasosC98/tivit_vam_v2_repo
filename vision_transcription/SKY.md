@@ -488,6 +488,34 @@ on SKY (very low recall at 0.5), less so on P03, as KeyWise's R3 models with R3'
 thresholds (SKR3a). A V2N zero-shot with thresholds chosen on SKY valid (as SKR3b; V2N's
 `eval.decoding.onset_threshold` / `frame_threshold`) would be a NEW variant: user's decision.
 
+**SKN1 (V2N trained on SKY train, its recipe, checkpoint-100000, thresholds 0.5), test 332
+clips** (2026-12-13, 21.7 h; one piece ran uncompiled, `_velocity_loss`'s resume, as in the
+smoke): **On@50 72.1, On@100 86.2**, onset+offset@50 (V2N) 63.7, frame F1 69.6, ++Vel@50 63.5;
+On@50 per player P04 73.3, P06 71.3, P07 71.6. KeyWise - V2N (`compare_runs`, 95 % CI):
+* SKE1 (runs 49.0 / 78.9 / 75.9): On@50 -4.1 [-6.6, -1.8] (p_Holm 0.043), On@100 -15.7,
+  onset+offset@50 -2.2 [-4.6, +0.1] not significant, frame -13.3;
+* SKE4 (runs 68.6 / 72.0): On@50 -1.8 [-4.4, +0.9] not significant, On@100 -13.7,
+  onset+offset@50 +2.8 [+0.4, +5.2] (p_Holm 0.006), frame -12.1.
+
+Timing check of the test outputs (a diagnosis, no choice; `results/SKN1_timing_check.txt`;
+d = predicted onset - nearest reference onset of the same pitch, within 150 ms): V2N's onsets
+come EARLY, d median -20 ms, quartiles -40 / +3 ms, 15 % of its notes more than 50 ms early;
+KeyWise's five runs: median 0 to +8 ms, 0.5-2.7 % more than 50 ms early, 10-14 % more than
+50 ms late. 95-96 % of the predicted notes of every run have a reference note near (V2N 30,195
+notes, KeyWise 15,691-29,644, reference 36,714). Moving every V2N note later by 20 ms would
+give On@50 80.5 (+10 ms 77.9, +30 ms 79.6); KeyWise's curves are flat around 0 (no shift
+helps). So the labels and times are right (KeyWise is centred on the same clips), and V2N's
+50 -> 100 ms jump (+14 points; KeyWise +2; V2N on PianoVAM +2.3) is mostly notes one V2N
+frame (40 ms at 25 fps) early. Likely cause, V2N's own design meeting SKY's timing: its
+LinearLabeler (lenience 2) gives the frame before the onset the target 0.5, and NoteDecoder
+starts a note at the first frame whose onset probability is > 0.5; SKY's key motion comes
+~25-34 ms earlier before the label than PianoVAM's (D3), so that frame often passes 0.5. The
+same direction as SKN3 (-20 to -40 ms). SKN1 stays the pre-registered result; +20 ms is
+chosen on test (an upper bound only). SKN1c = SKN1 + one onset time shift chosen on valid P03
+(as SKR3c / SKE3c; the same for KeyWise, SKE1c / SKE4c, for symmetry; the same per fold for
+SKLN1) would be a NEW variant, after the queue (V2N's predictions on P03: GPU, minutes):
+user's decision.
+
 Gate 4 job list (`scripts/jobs_sky.txt`, 2026-12-10), in this order, one at a time:
 SKE4 fine-tuning PianoVAM -> SKY (`configs/sky_finetune.yaml` = sky.yaml + the E4 / R3E4
 changes: init from `vam_full_s2|s3`, lr 2e-4, 12 epochs, warmup 5 %), seeds 2 and 3, each
