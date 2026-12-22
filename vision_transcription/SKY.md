@@ -532,6 +532,11 @@ valid player), test never chooses:
 * **SKN1c / SKLN1c** = V2N's trained run (thresholds 0.5): its own test notes moved by one time
   shift (+ a black-key shift) chosen on valid by the same search (`v2n_calibrate shift`) on
   V2N's valid MIDI (checkpoint-100000 on the valid clips; V2N's onset rule stays its own).
+  2026-12-22: SKLN1c_p05 stopped in the scoring: the shifted MIDI were written at 19200 ticks
+  per second and pretty_midi refuses to read a file past 1e7 ticks (an 11-min P05 clip). Now
+  4800 per second (a multiple of V2N's 960 and of the 10 ms shift grid: the same note times as
+  before, exactly; holds 34 min, a longer clip stops at the writing). SKN1c and SKLN1c_p03/p04
+  were not run again (same times); the runner resumed at SKLN1c_p05. A file-format fix only.
 * **SKN3b / SKLN3b** = V2N's released checkpoint with thresholds chosen on valid (as SKR3b):
   V2N's predict on valid keeps the probabilities its decoder reads (`scripts/v2n_probs.py`;
   each file must decode again to exactly V2N's notes), V2N's own decoder at each threshold pair,

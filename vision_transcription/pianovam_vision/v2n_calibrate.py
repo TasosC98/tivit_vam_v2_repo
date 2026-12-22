@@ -174,11 +174,22 @@ def search_shift(score, shifts: Sequence[float], blacks: Sequence[float], target
     return pick, tried[pick], tried
 
 
+MIDI_TICKS_PER_S = 4800        # resolution 2400 at 120 bpm
+
+
 def write_midi(path: Path, notes: Sequence[Note]) -> None:
-    """Fine ticks (19200 per second): the shifted times stay exact to 0.1 ms."""
+    """4800 ticks per second: a multiple of V2N's own MIDI grid (960 per second) and of the
+    10 ms shift grid, so V2N's times + the shift are written exactly (the same times as the
+    first version's 19200 per second). pretty_midi refuses to READ a file past 1e7 ticks:
+    19200 per second broke on clips over 8.7 min (SKLN1c_p05, 2026-12-22); 4800 holds 34 min,
+    and a longer clip stops here, not in the scoring."""
     import pretty_midi
 
-    pm = pretty_midi.PrettyMIDI(resolution=9600, initial_tempo=120.0)
+    end = max((float(n.offset) for n in notes), default=0.0)
+    if end * MIDI_TICKS_PER_S >= pretty_midi.pretty_midi.MAX_TICK:
+        raise SystemExit(f"{path}: a note ends at {end:.1f} s; at {MIDI_TICKS_PER_S} ticks per second "
+                         f"pretty_midi could not read the file back (limit {pretty_midi.pretty_midi.MAX_TICK:.0f} ticks)")
+    pm = pretty_midi.PrettyMIDI(resolution=MIDI_TICKS_PER_S // 2, initial_tempo=120.0)
     inst = pretty_midi.Instrument(0)
     inst.notes += [pretty_midi.Note(velocity=int(min(127, max(1, n.velocity))), pitch=int(n.pitch),
                                     start=float(n.onset), end=float(n.offset)) for n in notes]

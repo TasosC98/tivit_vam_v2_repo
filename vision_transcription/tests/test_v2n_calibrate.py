@@ -77,6 +77,38 @@ def test_threshold_search_follows_calibrates_order():
     assert len(onset_only) == len(og) + len(fg) - 1                   # no third pass for onset_f1
 
 
+def test_shifted_midi_of_long_clips_reads_back_with_exactly_v2ns_times_plus_the_shift(tmp_path):
+    """SKLN1c_p05 (2026-12-22): at 19200 ticks per second an 11-min clip passed 1e7 ticks and
+    pretty_midi refused to read it back. Now: such a clip reads back, V2N's times (its MIDI grid
+    = 960 ticks per second) + a 10 ms shift come back as they were written, as with the first
+    version's finer grid, and a clip too long for any reader stops at the writing."""
+    pretty_midi = pytest.importorskip("pretty_midi")
+    from pianovam_vision.score_midi import load_midi_notes
+
+    rng = np.random.default_rng(3)
+    ticks = np.sort(rng.integers(0, 669 * 960, 400))                 # V2N's grid, up to 669 s
+    v2n = [Note(t / 960, t / 960 + 0.2, int(p), 64) for t, p in zip(ticks, rng.integers(21, 108, 400))]
+    v2n.append(Note(668.0, 669.5, 60, 64))
+    notes = vc.shifted(v2n, 0.02, 0.01)
+    vc.write_midi(tmp_path / "long.mid", notes)
+    got = load_midi_notes(tmp_path / "long.mid")                     # = the scoring's reader
+    want = sorted(notes, key=lambda n: (n.onset, n.pitch))
+    assert len(got) == len(want)
+    assert max(abs(a.onset - b.onset) for a, b in zip(got, want)) < 1e-9
+    assert max(abs(a.offset - b.offset) for a, b in zip(got, want)) < 1e-9
+    old = pretty_midi.PrettyMIDI(resolution=9600, initial_tempo=120.0)  # the first version (short clips)
+    old.instruments.append(pretty_midi.Instrument(0))
+    short = [n for n in notes if n.offset < 500]
+    old.instruments[0].notes += [pretty_midi.Note(velocity=64, pitch=n.pitch, start=n.onset, end=n.offset)
+                                 for n in short]
+    old.write(str(tmp_path / "old.mid"))
+    vc.write_midi(tmp_path / "new.mid", short)
+    assert [(n.onset, n.offset, n.pitch) for n in load_midi_notes(tmp_path / "old.mid")] == \
+           [(n.onset, n.offset, n.pitch) for n in load_midi_notes(tmp_path / "new.mid")]
+    with pytest.raises(SystemExit, match="could not read the file back"):
+        vc.write_midi(tmp_path / "too_long.mid", [Note(0.0, 2100.0, 60, 64)])
+
+
 def test_choices_are_never_made_on_test():
     with pytest.raises(SystemExit):
         vc.main(["shift", "--config", "configs/sky.yaml", "--split", "test", "--pred", "x"])
@@ -112,7 +144,9 @@ def test_shift_is_chosen_on_valid_and_applied_to_test(tmp_path, monkeypatch, cap
     for name, ref in refs.items():
         got = load_midi_notes(out / f"{name}.mid")
         assert len(got) == len(ref)
-        assert max(abs(a.onset - b.onset) for a, b in zip(got, sorted(ref, key=lambda n: (n.onset, n.pitch)))) < 1e-4
+        # these made-up times are off any MIDI grid: written twice, each within half a tick
+        assert max(abs(a.onset - b.onset) for a, b in zip(got, sorted(ref, key=lambda n: (n.onset, n.pitch)))) \
+            < 1 / vc.MIDI_TICKS_PER_S
 
 
 _FAKE_DECODE = '''
