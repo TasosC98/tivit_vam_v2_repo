@@ -279,13 +279,34 @@ def project_skeleton(raw: np.ndarray, corners: np.ndarray, native_size: Sequence
     return SkeletonTrack(np.nan_to_num(pts).astype(np.float32), present)
 
 
+def landmark_meta(cfg: Dict[str, Any], record_time: str) -> Dict[str, Any]:
+    """``<rec>.meta.json`` next to the landmark JSON (written by scripts/extract_landmarks.py:
+    the video's fps and frame size)."""
+    p = skeleton_json_path(cfg, record_time)
+    m = p.with_name(p.stem + ".meta.json")
+    if not m.exists():
+        raise FileNotFoundError(f"no {m} (hands.native_fps / native_size 'auto' read it)")
+    with open(m, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
 def _skeleton_meta(cfg: Dict[str, Any], rec) -> Dict[str, Any]:
+    """``hands.native_fps`` / ``native_size`` 'auto' = the clip's own, from its landmark
+    meta file (SKY-Piano mixes 30 and 59.94 fps; 59.94 read as 60 drifts ~60 ms a minute)."""
     h = cfg.get("hands") or {}
+    if not isinstance(h.get("swap_tags", True), bool):        # SKY: 'per_session' (sky_hands sets it)
+        raise ValueError(f"hands.swap_tags must be true / false here, got {h.get('swap_tags')!r} "
+                         f"(configs/sky_hands.yaml: sky_hands chooses it per session)")
+    nf, ns = h.get("native_fps", 60.0), h.get("native_size", [1920, 1080])
+    if str(nf).lower() == "auto" or str(ns).lower() == "auto":
+        lm = landmark_meta(cfg, rec.record_time)
+        nf = lm["native_fps"] if str(nf).lower() == "auto" else nf
+        ns = lm["size"] if str(ns).lower() == "auto" else ns
     return {
         "version": SKELETON_CACHE_VERSION,
         "fps": float(cfg["labels"]["fps"]),
-        "native_fps": float(h.get("native_fps", 60.0)),
-        "native_size": [int(v) for v in h.get("native_size", [1920, 1080])],
+        "native_fps": float(nf),
+        "native_size": [int(v) for v in ns],
         "swap_tags": bool(h.get("swap_tags", True)),
         "corners": np.asarray(rec.corners, dtype=np.float64).round(3).tolist(),
     }

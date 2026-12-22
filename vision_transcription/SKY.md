@@ -421,6 +421,15 @@ git pull
 python -m pytest tests/test_v2n_calibrate.py tests/test_sky_all.py tests/test_sky_lopo.py -q
 bash scripts/sky_all.sh dry                             # part 8 to do, every input there
 bash scripts/sky_all.sh start                           # then status / tail -f logs/sky_all.log
+
+# J. PARTS 9 + 10 (2026-12-23; section 4): the threshold diagnosis (CPU, ~30 min) and the
+#    hands on SKY (MediaPipe ~1.5 h on CPU, 6 short hand trainings ~1 h, evaluation minutes).
+#    The runner is stopped (all of part 8 done), so the pull is safe.
+git pull
+python -m pytest tests/test_testgrid.py tests/test_sky_hands.py tests/test_sky_all.py tests/test_extract_landmarks.py -q
+bash scripts/sky_hands.sh check                         # MediaPipe venv, landmarks so far, hand models
+bash scripts/sky_all.sh dry                             # parts 9 + 10 to do
+bash scripts/sky_all.sh start
 ```
 
 V2N on SKY (section 3 G; fixed before any V2N result on SKY). What V2N gets is what
@@ -545,6 +554,39 @@ valid player), test never chooses:
 * comparisons: SKE1c vs SKE1, SKE4c vs SKE4 (does the timing calibration help KeyWise?), SKE1c
   / SKE4c vs SKN1c (both sides timing-calibrated on valid); the same on the LOPO pool.
 The user reports KeyWise only (V2N = how the other model behaves on SKY, not in the paper).
+
+Part 9 (2026-12-23, after the part-7 / part-8 results; the user: "do whatever should be
+done" about the missing notes). A DIAGNOSIS, never a result or a choice: wherever KeyWise is
+low it predicts too few notes, and valid chose onset 0.80-0.90 in every run. `testgrid.py`
+re-decodes every run's SAVED test outputs (all 30 KeyWise runs, none picked; read only, no
+model runs) at onset thresholds 0.5-0.9 with the run's other decode settings unchanged, and
+must reproduce the run's own score at valid's threshold (else it stops). Outputs in
+`results/diag/threshold_check/` (the 2026-12-11 files in `results/diag/` stay). If the
+threshold is the cause, the fix is a decoding rule chosen on valid (no model change); if the
+model is, a fix changes the model and the user asks the professor first.
+
+Part 10 (2026-12-23; the user asked to run the hand experiments): KeyWise-H ZERO-SHOT on SKY,
+as pre-registered on 2026-12-10 (section 1: tiers A+B; tier C and the 2,269 human-labelled
+notes separately; the corner-jitter level chosen on P03; success = hand >= 98 % AND hand +
+finger >= At Your Fingertips + 5 on P04 / P06 / P07). No model is changed: the hand models are
+PianoVAM's `hand_notes` runs (official split = train + ext-train), jitter 0 =
+`runs/hn/official_keyrel`, 0.005 = `official_cornerjit` (3 seeds each, suite of 2026-11-14);
+the round-2 levels 0.0025 / 0.01 get the same official training here (3 seeds each). Chain
+(`scripts/sky_hands.sh`, `pianovam_vision/sky_hands.py`, `configs/sky_hands.yaml`):
+* landmarks: `scripts/extract_landmarks.py` (MediaPipe defaults = the settings that reproduce
+  PianoVAM's own landmarks, HANDS.md) on every clip's top video, output named by clip; the
+  240828 camera is upside down, so MediaPipe sees the frame turned by 180 deg (as a PianoVAM
+  frame looks) and the points are turned back (a rotation keeps the hands' chirality, a
+  mirror would not); files outside the repository (`data.root/../sky_landmarks_v0316`);
+* each clip's own fps (30 / 59.94) from its landmark meta file (`hands.native_fps: auto`);
+* labels: `fingering.csv.gz` rows on the video's clock (`label_shift`, as the note labels),
+  offsets from the MIDI where the file has none; human labels paired by `note_idx`;
+* the tag convention (which MediaPipe tag is the pianist's left hand) per session from the
+  training + valid players only: the one under which the key-ROI rule's hand agrees more
+  with the labels; it stops if the better one explains < 80 % (then something else is wrong);
+* rules on the same landmarks: At Your Fingertips, key-ROI, nearest fingertip, pitch split.
+Later, not in part 10: the video hand models zero-shot, hands trained on SKY (LOPO), hands end
+to end on the SKE / SKL notes.
 
 Gate 4 job list (`scripts/jobs_sky.txt`, 2026-12-10), in this order, one at a time:
 SKE4 fine-tuning PianoVAM -> SKY (`configs/sky_finetune.yaml` = sky.yaml + the E4 / R3E4

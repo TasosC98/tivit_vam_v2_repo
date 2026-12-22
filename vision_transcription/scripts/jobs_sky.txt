@@ -288,6 +288,61 @@ cmd    SKL4c_vs_SKL4    results/SKL4c_vs_SKL4_lopo.txt    python paper/compare_r
 cmd    SKL1c_vs_SKLN1c  results/SKL1c_vs_SKLN1c_lopo.txt  python paper/compare_runs.py --results results --a SKL1c_lopo,SKL1cs2_lopo,SKL1cs3_lopo --b SKLN1c_lopo
 cmd    SKL4c_vs_SKLN1c  results/SKL4c_vs_SKLN1c_lopo.txt  python paper/compare_runs.py --results results --a SKL4cs2_lopo,SKL4cs3_lopo --b SKLN1c_lopo
 #
+# ---- notes, part 9: added 2026-12-23 AFTER the part-7 / part-8 results (SKY.md section 4:
+# wherever KeyWise scores low it predicts too few notes; the thresholds chosen on valid are
+# 0.80-0.90 in every run). A DIAGNOSIS, NOT A RESULT: every run's SAVED test outputs re-decoded
+# at onset thresholds 0.5-0.9 (testgrid.py; it must reproduce the run's own score at the
+# threshold valid chose, else it stops). Test data are used, so nothing here chooses anything.
+# CPU only, no model runs, about 1 min per run. All 30 runs, no run picked.
+cmd    TG_SKE4s2_sky_finetune  results/diag/threshold_check/SKE4s2_sky_finetune.txt  python -m pianovam_vision.testgrid run --name SKE4s2_sky_finetune --config configs/sky_finetune.yaml --checkpoint runs/sky_finetune_s2/best.pt
+cmd    TG_SKE4s3_sky_finetune  results/diag/threshold_check/SKE4s3_sky_finetune.txt  python -m pianovam_vision.testgrid run --name SKE4s3_sky_finetune --config configs/sky_finetune.yaml --checkpoint runs/sky_finetune_s3/best.pt
+cmd    TG_SKE1_sky_full        results/diag/threshold_check/SKE1_sky_full.txt  python -m pianovam_vision.testgrid run --name SKE1_sky_full --config configs/sky.yaml --checkpoint runs/sky_full/best.pt
+cmd    TG_SKE1s2_sky_full      results/diag/threshold_check/SKE1s2_sky_full.txt  python -m pianovam_vision.testgrid run --name SKE1s2_sky_full --config configs/sky.yaml --checkpoint runs/sky_full_s2/best.pt
+cmd    TG_SKE1s3_sky_full      results/diag/threshold_check/SKE1s3_sky_full.txt  python -m pianovam_vision.testgrid run --name SKE1s3_sky_full --config configs/sky.yaml --checkpoint runs/sky_full_s3/best.pt
+cmd    TG_SKL1_p03             results/diag/threshold_check/SKL1_p03.txt  python -m pianovam_vision.testgrid run --name SKL1_p03 --config configs/sky_lopo_p03.yaml --checkpoint runs/lopo_p03_s1/best.pt
+cmd    TG_SKL1s2_p03           results/diag/threshold_check/SKL1s2_p03.txt  python -m pianovam_vision.testgrid run --name SKL1s2_p03 --config configs/sky_lopo_p03.yaml --checkpoint runs/lopo_p03_s2/best.pt
+cmd    TG_SKL1s3_p03           results/diag/threshold_check/SKL1s3_p03.txt  python -m pianovam_vision.testgrid run --name SKL1s3_p03 --config configs/sky_lopo_p03.yaml --checkpoint runs/lopo_p03_s3/best.pt
+cmd    TG_SKL4s2_p03           results/diag/threshold_check/SKL4s2_p03.txt  python -m pianovam_vision.testgrid run --name SKL4s2_p03 --config configs/sky_lopo_p03_ft.yaml --checkpoint runs/lopo_ft_p03_s2/best.pt
+cmd    TG_SKL4s3_p03           results/diag/threshold_check/SKL4s3_p03.txt  python -m pianovam_vision.testgrid run --name SKL4s3_p03 --config configs/sky_lopo_p03_ft.yaml --checkpoint runs/lopo_ft_p03_s3/best.pt
+cmd    TG_SKL1_p04             results/diag/threshold_check/SKL1_p04.txt  python -m pianovam_vision.testgrid run --name SKL1_p04 --config configs/sky_lopo_p04.yaml --checkpoint runs/lopo_p04_s1/best.pt
+cmd    TG_SKL1s2_p04           results/diag/threshold_check/SKL1s2_p04.txt  python -m pianovam_vision.testgrid run --name SKL1s2_p04 --config configs/sky_lopo_p04.yaml --checkpoint runs/lopo_p04_s2/best.pt
+cmd    TG_SKL1s3_p04           results/diag/threshold_check/SKL1s3_p04.txt  python -m pianovam_vision.testgrid run --name SKL1s3_p04 --config configs/sky_lopo_p04.yaml --checkpoint runs/lopo_p04_s3/best.pt
+cmd    TG_SKL4s2_p04           results/diag/threshold_check/SKL4s2_p04.txt  python -m pianovam_vision.testgrid run --name SKL4s2_p04 --config configs/sky_lopo_p04_ft.yaml --checkpoint runs/lopo_ft_p04_s2/best.pt
+cmd    TG_SKL4s3_p04           results/diag/threshold_check/SKL4s3_p04.txt  python -m pianovam_vision.testgrid run --name SKL4s3_p04 --config configs/sky_lopo_p04_ft.yaml --checkpoint runs/lopo_ft_p04_s3/best.pt
+cmd    TG_SKL1_p05             results/diag/threshold_check/SKL1_p05.txt  python -m pianovam_vision.testgrid run --name SKL1_p05 --config configs/sky_lopo_p05.yaml --checkpoint runs/lopo_p05_s1/best.pt
+cmd    TG_SKL1s2_p05           results/diag/threshold_check/SKL1s2_p05.txt  python -m pianovam_vision.testgrid run --name SKL1s2_p05 --config configs/sky_lopo_p05.yaml --checkpoint runs/lopo_p05_s2/best.pt
+cmd    TG_SKL1s3_p05           results/diag/threshold_check/SKL1s3_p05.txt  python -m pianovam_vision.testgrid run --name SKL1s3_p05 --config configs/sky_lopo_p05.yaml --checkpoint runs/lopo_p05_s3/best.pt
+cmd    TG_SKL4s2_p05           results/diag/threshold_check/SKL4s2_p05.txt  python -m pianovam_vision.testgrid run --name SKL4s2_p05 --config configs/sky_lopo_p05_ft.yaml --checkpoint runs/lopo_ft_p05_s2/best.pt
+cmd    TG_SKL4s3_p05           results/diag/threshold_check/SKL4s3_p05.txt  python -m pianovam_vision.testgrid run --name SKL4s3_p05 --config configs/sky_lopo_p05_ft.yaml --checkpoint runs/lopo_ft_p05_s3/best.pt
+cmd    TG_SKL1_p06             results/diag/threshold_check/SKL1_p06.txt  python -m pianovam_vision.testgrid run --name SKL1_p06 --config configs/sky_lopo_p06.yaml --checkpoint runs/lopo_p06_s1/best.pt
+cmd    TG_SKL1s2_p06           results/diag/threshold_check/SKL1s2_p06.txt  python -m pianovam_vision.testgrid run --name SKL1s2_p06 --config configs/sky_lopo_p06.yaml --checkpoint runs/lopo_p06_s2/best.pt
+cmd    TG_SKL1s3_p06           results/diag/threshold_check/SKL1s3_p06.txt  python -m pianovam_vision.testgrid run --name SKL1s3_p06 --config configs/sky_lopo_p06.yaml --checkpoint runs/lopo_p06_s3/best.pt
+cmd    TG_SKL4s2_p06           results/diag/threshold_check/SKL4s2_p06.txt  python -m pianovam_vision.testgrid run --name SKL4s2_p06 --config configs/sky_lopo_p06_ft.yaml --checkpoint runs/lopo_ft_p06_s2/best.pt
+cmd    TG_SKL4s3_p06           results/diag/threshold_check/SKL4s3_p06.txt  python -m pianovam_vision.testgrid run --name SKL4s3_p06 --config configs/sky_lopo_p06_ft.yaml --checkpoint runs/lopo_ft_p06_s3/best.pt
+cmd    TG_SKL1_p07             results/diag/threshold_check/SKL1_p07.txt  python -m pianovam_vision.testgrid run --name SKL1_p07 --config configs/sky_lopo_p07.yaml --checkpoint runs/lopo_p07_s1/best.pt
+cmd    TG_SKL1s2_p07           results/diag/threshold_check/SKL1s2_p07.txt  python -m pianovam_vision.testgrid run --name SKL1s2_p07 --config configs/sky_lopo_p07.yaml --checkpoint runs/lopo_p07_s2/best.pt
+cmd    TG_SKL1s3_p07           results/diag/threshold_check/SKL1s3_p07.txt  python -m pianovam_vision.testgrid run --name SKL1s3_p07 --config configs/sky_lopo_p07.yaml --checkpoint runs/lopo_p07_s3/best.pt
+cmd    TG_SKL4s2_p07           results/diag/threshold_check/SKL4s2_p07.txt  python -m pianovam_vision.testgrid run --name SKL4s2_p07 --config configs/sky_lopo_p07_ft.yaml --checkpoint runs/lopo_ft_p07_s2/best.pt
+cmd    TG_SKL4s3_p07           results/diag/threshold_check/SKL4s3_p07.txt  python -m pianovam_vision.testgrid run --name SKL4s3_p07 --config configs/sky_lopo_p07_ft.yaml --checkpoint runs/lopo_ft_p07_s3/best.pt
+cmd    TG_summary              results/diag/threshold_check/summary.txt  python -m pianovam_vision.testgrid summary --dir results/diag/threshold_check
+#
+# ---- hands, part 10: KeyWise-H on SKY, ZERO-SHOT (added 2026-12-23; SKY.md part 10; the user
+# asked to run the hand experiments). Pre-registered 2026-12-10: labels tiers A+B (tier C and the
+# 2,269 human-labelled notes separately), corner-jitter level chosen on the valid player P03,
+# success = hand >= 98 % AND hand + finger >= At Your Fingertips + 5 points on the test players.
+# No model is changed: the hand models are the PianoVAM ones (runs/hn/official_keyrel = jitter 0,
+# official_cornerjit = 0.005, 3 seeds each); the two other jitter levels of round 2 (0.0025, 0.01)
+# get the same official PianoVAM training here (3 seeds each, ~10 min a run). Landmarks =
+# MediaPipe with PianoVAM's settings (its own venv, CPU); the hand-tag convention is chosen per
+# session on the training + valid players only. Later, not here: the video hand models, hands
+# trained on SKY (LOPO), hands end to end on the SKE / SKL notes.
+cmd    SKH_landmarks     logs/SKH_landmarks.txt        bash scripts/sky_hands.sh landmarks
+gcmd   SKH_train_cj0025  results/SKH_train_cj0025.txt  python -m pianovam_vision.hand_notes cv --config configs/hand_notes.yaml --scheme official --out runs/hn/official_cj0025 --seeds 1,2,3 hand_notes.corner_jitter=0.0025
+gcmd   SKH_train_cj01    results/SKH_train_cj01.txt    python -m pianovam_vision.hand_notes cv --config configs/hand_notes.yaml --scheme official --out runs/hn/official_cj01 --seeds 1,2,3 hand_notes.corner_jitter=0.01
+cmd    SKH_tags          results/SKH_tags.txt          bash scripts/sky_hands.sh tags
+gcmd   SKH_eval          results/SKH_eval.txt          bash scripts/sky_hands.sh evaluate
+cmd    SKH_report        results/SKH_report.txt        bash scripts/sky_hands.sh report
+#
 # ---- optional (decided at gate 4; uncomment to add -- the runner reads this file again
 # before every job, so they can be added while it runs). Paper-1 ablations on SKY:
 # SKA1 = one global strip model (no tiles), SKE7 = KeyWise + velocity head (named variants).
@@ -298,7 +353,7 @@ cmd    SKL4c_vs_SKLN1c  results/SKL4c_vs_SKLN1c_lopo.txt  python paper/compare_r
 #train  sky_vel_s2       tiled  configs/sky_vel.yaml       SKE7s2_sky_vel       full_f1  train.seed=1235
 #train  sky_vel_s3       tiled  configs/sky_vel.yaml       SKE7s3_sky_vel       full_f1  train.seed=1236
 #
-# ---- hands (KeyWise-H on SKY): added after the hand code and gate 3 (landmarks):
-# rules incl. the pre-registered criterion on tiers A+B AND on the 2,269 human-labelled
-# notes (user, 2026-12-10), corner-jitter levels (chosen on P03), video models zero-shot,
-# in-domain LOPO, end to end on the SKE1 / SKE4 notes.
+# ---- hands (KeyWise-H on SKY): part 10 above runs the rules, the pre-registered criterion on
+# tiers A+B AND on the 2,269 human-labelled notes (user, 2026-12-10) and the corner-jitter
+# levels (chosen on P03). Still to add after its results: video models zero-shot, in-domain
+# LOPO, end to end on the SKE1 / SKE4 notes.

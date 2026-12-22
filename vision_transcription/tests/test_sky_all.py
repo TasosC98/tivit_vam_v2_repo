@@ -92,7 +92,9 @@ def test_v2n_jobs_use_the_script_and_the_preregistered_runs():
     stages = set(re.findall(r"^  ([a-z-]+)\)\s", script, flags=re.M))
     pre = (ROOT / "scripts" / "preflight_v2n_lopo.sh").read_text(encoding="utf-8")
     assert "v2n_sky.sh smoke >" in pre and "v2n_sky.sh smoke configs/sky_lopo_p03.yaml" in pre
-    v2n = [p for p in jobs if p[0] == "gcmd"]
+    v2n = [p for p in jobs if p[0] == "gcmd" and p[3:5] == ["bash", "scripts/v2n_sky.sh"]]
+    others = [p[1] for p in jobs if p[0] == "gcmd" and p not in v2n]
+    assert all(n.startswith("SKH_") for n in others), others            # part 10 (hands) only
     assert [p[1] for p in v2n][:2] == ["SKN3", "SKN1"]
     folds = [f"_p0{t}" for t in range(3, 8)]
     assert {p[1] for p in v2n[2:]} == ({f"SKLN{k}{f}" for k in ("1", "3", "1c", "3b") for f in folds}
@@ -153,6 +155,54 @@ def test_part8_variants_reuse_the_outputs_of_their_run_and_cover_every_run():
         else:
             assert b in (["SKN1c"], ["SKLN1c_lopo"]), p
     assert n_cmp == 8
+
+
+def test_part9_diagnoses_every_run_and_part10_runs_the_hand_test_in_order():
+    """Part 9 (SKY.md): the threshold diagnosis covers EVERY KeyWise run (none picked), each
+    with its own config and checkpoint, after its training; the summary comes last. Part 10:
+    landmarks -> the two missing jitter levels -> tags -> evaluate -> report, through stages
+    scripts/sky_hands.sh has; its four jitter levels are the PianoVAM suite's official runs or
+    trained here with exactly that level."""
+    import re
+
+    jobs = list(_jobs())
+    names = [p[1] for p in jobs]
+    train = [p for p in jobs if p[0] == "train"]
+    tg = {p[1]: p for p in jobs if p[0] == "cmd" and "pianovam_vision.testgrid" in p}
+    runs = [p for p in tg.values() if p[p.index("pianovam_vision.testgrid") + 1] == "run"]
+    assert sorted(p[p.index("--name") + 1] for p in runs) == sorted(t[4] for t in train)
+    for t in train:
+        p = tg[f"TG_{t[4]}"]
+        assert p[p.index("--config") + 1] == t[3] and p[p.index("--checkpoint") + 1] == f"runs/{t[1]}/best.pt", p
+        assert p[2] == f"results/diag/threshold_check/{t[4]}.txt"          # never the 11 Dec files
+        assert names.index(t[1]) < names.index(p[1])
+    assert all(names.index(n) < names.index("TG_summary") for n in tg if n != "TG_summary")
+    assert names.index("SKL4c_vs_SKLN1c") < min(names.index(n) for n in tg)      # after part 8
+
+    order = ["SKH_landmarks", "SKH_train_cj0025", "SKH_train_cj01", "SKH_tags", "SKH_eval", "SKH_report"]
+    assert [n for n in names if n.startswith("SKH_")] == order
+    assert names.index("TG_summary") < names.index("SKH_landmarks")
+    by = {p[1]: p for p in jobs}
+    script = (ROOT / "scripts" / "sky_hands.sh").read_text(encoding="utf-8")
+    stages = set(re.findall(r"^  ([a-z-]+)\)\s", script, flags=re.M))
+    for n, kind in (("SKH_landmarks", "cmd"), ("SKH_tags", "cmd"), ("SKH_eval", "gcmd"), ("SKH_report", "cmd")):
+        p = by[n]
+        assert p[0] == kind and p[3:5] == ["bash", "scripts/sky_hands.sh"] and p[5] in stages, p
+    models = re.findall(r'"j([0-9.]+)=(runs/hn/[a-z0-9_]+)"', script)
+    assert [float(m[0]) for m in models] == [0.0, 0.0025, 0.005, 0.01]
+    trained = {p[p.index("--out") + 1]: p for p in jobs if p[1].startswith("SKH_train")}
+    suite = (ROOT / "scripts" / "jobs_hands_suite.txt").read_text(encoding="utf-8")
+    for lv, d in models:
+        if d in trained:
+            p = trained[d]
+            assert p[0] == "gcmd" and p[p.index("--scheme") + 1] == "official" and p[p.index("--seeds") + 1] == "1,2,3"
+            assert f"hand_notes.corner_jitter={lv}" in p and p[p.index("--config") + 1] == "configs/hand_notes.yaml"
+        else:                         # the suite's own official runs, 3 seeds, with this level
+            run = d.split("/")[-1]
+            line = re.search(rf"^{run}\s+official\s+1,2,3(.*)$", suite, flags=re.M)
+            assert line, run
+            assert (float(lv) == 0 and "corner_jitter" not in line.group(1)) or \
+                f"hand_notes.corner_jitter={lv}" in line.group(1), (run, line.group(0))
 
 
 def test_v2n_setup_installs_what_v2ns_code_needs(tmp_path):

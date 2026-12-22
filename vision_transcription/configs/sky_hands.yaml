@@ -1,0 +1,20 @@
+# KeyWise-H on SKY-Piano, ZERO-SHOT (SKY.md part 10; pianovam_vision/sky_hands.py):
+# the hand models trained on PianoVAM (runs/hn/official_*), no SKY training, against the
+# release's motion-capture fingering. The data = configs/sky.yaml (same clips, corners and
+# label clock); only where the landmarks are and how to read them is added here. The
+# hand models bring their own labels / model / hand_notes settings.
+#
+#   bash scripts/sky_hands.sh landmarks | tags | evaluate | report     (jobs_sky.txt part 10)
+base: sky.yaml
+
+data:
+  # MediaPipe landmarks of every clip (scripts/extract_landmarks.py, one <clip>.json +
+  # <clip>.meta.json each), relative to data.root: OUTSIDE the repository (SKY-derived
+  # files never go into it)
+  handskeleton_dir: ../sky_landmarks_v0316
+
+hands:
+  native_fps: auto          # each clip's own (30 or 59.94), from its landmark meta file
+  native_size: [1920, 1080] # every SKY top video
+  swap_tags: per_session    # chosen per session on the training + valid players (sky_hands tags)
+  label_frames: 8           # as the hand models (they bring their own)

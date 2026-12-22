@@ -87,14 +87,24 @@ def _assign_tags(found: List[Tuple[str, float, list]]) -> Tuple[Dict[str, Option
 
 def extract_video(video: str, out_dir: str, static: bool = False, complexity: int = 1,
                   det_conf: float = 0.5, track_conf: float = 0.5, max_frames: int = 0,
-                  overwrite: bool = False, decimals: int = 6, log_every: int = 3000) -> Dict:
+                  overwrite: bool = False, decimals: int = 6, log_every: int = 3000,
+                  name: Optional[str] = None, rotate180: bool = False) -> Dict:
+    """``name``: the output's file name (default: the video's), for datasets whose videos
+    all have the same file name (SKY-Piano: ``top.mp4``). ``rotate180``: the camera is
+    upside down (SKY-Piano 240828, the player above the keyboard); MediaPipe then sees the
+    frame turned by 180 deg, as a PianoVAM frame looks, and the points are turned back,
+    so the file holds coordinates of the frame as stored (as the keyboard corners).
+    A rotation keeps left and right hands apart (it is not a mirror)."""
     import warnings
     warnings.filterwarnings("ignore", message=".*GetPrototype.*")   # protobuf, harmless
     import cv2
     import mediapipe as mp
 
-    name = Path(video).name
-    stem = name[:-4] if name.lower().endswith(".mp4") else Path(video).stem
+    if name:
+        stem = name
+    else:
+        name = Path(video).name
+        stem = name[:-4] if name.lower().endswith(".mp4") else Path(video).stem
     out = Path(out_dir) / f"{stem}.json"
     meta_path = Path(out_dir) / f"{stem}.meta.json"
     if out.exists() and meta_path.exists() and not overwrite:
@@ -127,6 +137,8 @@ def extract_video(video: str, out_dir: str, static: bool = False, complexity: in
             ok, frame = cap.read()
             if not ok:
                 break
+            if rotate180:
+                frame = cv2.rotate(frame, cv2.ROTATE_180)
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             rgb.flags.writeable = False
             res = hands.process(rgb)
@@ -134,8 +146,9 @@ def extract_video(video: str, out_dir: str, static: bool = False, complexity: in
             if res.multi_hand_landmarks:
                 for lm, hd in zip(res.multi_hand_landmarks, res.multi_handedness):
                     c = hd.classification[0]
-                    found.append((c.label, float(c.score),
-                                  [[r(p.x), r(p.y), r(p.z)] for p in lm.landmark]))
+                    pts = ([[r(1.0 - p.x), r(1.0 - p.y), r(p.z)] for p in lm.landmark] if rotate180
+                           else [[r(p.x), r(p.y), r(p.z)] for p in lm.landmark])
+                    found.append((c.label, float(c.score), pts))
             entry, k = _assign_tags(found)
             conflicts += k
             got = [entry[t] is not None for t in TAGS]
@@ -151,7 +164,8 @@ def extract_video(video: str, out_dir: str, static: bool = False, complexity: in
     hands.close()
     el = time.time() - t0
     meta = {
-        "video": str(video), "frames": n, "native_fps": fps, "size": size,
+        "video": str(video), "name": stem, "rotate180": bool(rotate180),
+        "frames": n, "native_fps": fps, "size": size,
         "settings": dict(static=static, complexity=complexity, det_conf=det_conf,
                          track_conf=track_conf, max_frames=max_frames),
         "mediapipe": getattr(mp, "__version__", "?"), "seconds": round(el, 1),
@@ -182,15 +196,42 @@ def _videos(args_videos: Sequence[str], list_file: Optional[str]) -> List[str]:
     return out
 
 
-def run_extract(videos: Sequence[str], out_dir: str, workers: int, **kw) -> List[Dict]:
-    print(f"{len(videos)} video(s) -> {out_dir} ({workers} workers; settings {kw})", flush=True)
+def read_pairs(path: str) -> List[Tuple[str, str, bool]]:
+    """A ``--pairs`` file: one video per line, ``<video><TAB><name>[<TAB>180]`` (180 = the
+    camera is upside down, see ``extract_video``); # comments and blank lines skipped.
+    Two lines with the same name are refused (one output would overwrite the other)."""
+    out: List[Tuple[str, str, bool]] = []
+    names = set()
+    with open(path, "r", encoding="utf-8") as f:
+        for i, line in enumerate(f, 1):
+            line = line.rstrip("\r\n")
+            if not line.strip() or line.startswith("#"):
+                continue
+            p = line.split("\t")
+            if len(p) < 2 or not p[1].strip():
+                raise SystemExit(f"{path}:{i}: want <video><TAB><name>[<TAB>180], got {line!r}")
+            rot = len(p) > 2 and p[2].strip() == "180"
+            if len(p) > 2 and p[2].strip() not in ("", "0", "180"):
+                raise SystemExit(f"{path}:{i}: rotation must be 0 or 180, got {p[2]!r}")
+            if p[1] in names:
+                raise SystemExit(f"{path}:{i}: the name {p[1]!r} is used twice")
+            names.add(p[1])
+            out.append((p[0], p[1].strip(), rot))
+    return out
+
+
+def run_extract(videos: Sequence, out_dir: str, workers: int, **kw) -> List[Dict]:
+    """``videos``: paths, or (path, name, rotate180) from ``read_pairs``."""
+    jobs = [(v, None, False) if isinstance(v, str) else tuple(v) for v in videos]
+    print(f"{len(jobs)} video(s) -> {out_dir} ({workers} workers; settings {kw}; "
+          f"{sum(1 for j in jobs if j[2])} turned by 180 deg)", flush=True)
     results: List[Dict] = []
     if workers <= 1:
-        for v in videos:
-            results.append(_report(extract_video(v, out_dir, **kw)))
+        for v, nm, rot in jobs:
+            results.append(_report(extract_video(v, out_dir, name=nm, rotate180=rot, **kw)))
         return results
     with ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn")) as ex:
-        futs = {ex.submit(extract_video, v, out_dir, **kw): v for v in videos}
+        futs = {ex.submit(extract_video, v, out_dir, name=nm, rotate180=rot, **kw): v for v, nm, rot in jobs}
         for fu in as_completed(futs):
             try:
                 results.append(_report(fu.result()))
@@ -358,6 +399,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     e = sub.add_parser("extract", help="videos -> landmark JSON")
     e.add_argument("videos", nargs="*", help="video files or glob patterns")
     e.add_argument("--list", help="text file with one video path per line")
+    e.add_argument("--pairs", help="text file <video><TAB><name>[<TAB>180] per line: output named <name>, "
+                                   "180 = camera upside down (sky_hands videos writes it)")
     e.add_argument("--out_dir", required=True)
     e.add_argument("--workers", type=int, default=8)
     e.add_argument("--max_frames", type=int, default=0, help="0 = the whole video")
@@ -383,7 +426,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     a = ap.parse_args(argv)
     if a.cmd == "extract":
-        vids = _videos(a.videos, a.list)
+        vids = _videos(a.videos, a.list) + (read_pairs(a.pairs) if a.pairs else [])
+        missing = [v if isinstance(v, str) else v[0] for v in vids
+                   if not Path(v if isinstance(v, str) else v[0]).exists()]
+        if missing:
+            print(f"{len(missing)} video(s) not found, e.g. {missing[0]}", file=sys.stderr)
+            return 2
         if not vids:
             print("no videos given", file=sys.stderr)
             return 2
