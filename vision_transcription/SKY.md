@@ -758,3 +758,85 @@ Professional cohort and 2 + 2 in a Mixed one; with participants.csv (professiona
 P03-P07 = the five players of our test camera. So a LOPO over P03-P07 has the same five
 held-out players as the only SKY experiment published, and it is the protocol the SKY
 authors recommend; the paper does not say it in so many words (no IDs).
+
+### LOPO (part 7): results (runner, 2026-12-13 10:08 -> 2026-12-22 11:34, all jobs done)
+
+Five folds (test P03..P07 once, valid = the next player, train = the other seven), pooled
+over all 558 test clips (mean over clips, %; the mean of the five fold means differs by
+<= 0.3). Every run is listed; thresholds chosen on each fold's valid player.
+
+| recipe | runs | On@50 | On@100 | OnOff@50 | Frame |
+|---|---|---|---|---|---|
+| SKL1 KeyWise from scratch | s1 / s2 / s3 | 87.3 / 83.5 / 84.0 | 91.3 / 86.4 / 87.2 | 79.9 / 77.6 / 77.6 | 77.8 / 73.1 / 73.7 |
+| SKL4 fine-tuned from PianoVAM | s2 / s3 | 88.5 / 88.6 | 91.7 / 91.8 | 81.7 / 80.5 | 77.0 / 77.7 |
+| SKL1ens / SKL1ens23 / SKL4ens | ensembles | 85.2 / 83.8 / 88.3 | 88.3 / 87.1 / 91.3 | 79.5 / 78.1 / 81.7 | 75.4 / 74.0 / 77.1 |
+| SKLN1 V2N trained (not reported) | 1 | 80.2 | 92.1 | 72.7 | 76.2 |
+| SKLN3 V2N released (not reported) | 1 | 5.9 | 8.5 | 3.6 | 5.8 |
+
+Per player (On@50): P05 is the easiest (91-94 for every KeyWise run), P04 the hardest for
+the fine-tuned runs (83-85); the scratch seeds spread most on P03 (84.0 / 79.4 / 77.9) and
+P07 (86.1 / 71.9 / 77.5).
+* **Fine-tuning from PianoVAM helps** (`SKL4_vs_SKL1`, seeds 2 + 3 vs 2 + 3): On@50 +4.9
+  [+4.0, +5.7], On@100 +4.9, onset+offset@50 +3.5, frame +4.0, all significant after Holm;
+  and it is stable (88.5 / 88.6 vs 83.5-87.3 from scratch). The gain is on P03 and P07
+  (where the scratch runs are weak); none on P04 / P05.
+* **Ensembles add little.** SKL1ens vs its three runs: On@50 +0.3 [-0.1, +0.7], **not
+  significant** (the Wilcoxon p is small, the CI includes 0); onset+offset@50 +1.2 [+0.8,
+  +1.6] and frame +0.6 [+0.1, +1.0]. SKL4ens (88.3) is below both its runs (88.5, 88.6).
+  On our split the ensemble mostly fixed the threshold choice (above); in LOPO there is
+  little to fix. SKL4ens vs SKL1ens +3.1 @50, vs SKL1ens23 +4.5, all significant.
+* **LOPO >> our split for KeyWise** on the same test clips: fine-tuned P04 / P06 / P07 =
+  83-85 / 93 / 84-85 (SKE4 on our split: 65-77 per player). Seven training players (four
+  of the test camera) instead of five (one of it).
+* Where KeyWise is low it predicts too few notes (predicted / reference notes, from the
+  test files): our split 0.27-0.83 per player (SKE1 s1 on P06 / P07: 0.27-0.28 -> On@50
+  36-39), LOPO 0.70-0.98 (lowest: P07 scratch s2 / s3, 0.70 / 0.72 -> 72 / 78; fine-tuned
+  0.83-0.98). The onset thresholds chosen on valid are 0.80-0.90 in every run: the same
+  pattern as the diagnostic table above (test players get lower probabilities than the
+  valid player).
+* V2N (not reported; for understanding): KeyWise fine-tuned - V2N On@50 +8.4 [+6.7,
+  +10.1] significant, On@100 -0.4 [-1.3, +0.6] not significant, onset+offset@50 +8.5
+  significant, frame +1.1 [-0.1, +2.3] not significant; scratch - V2N On@50 +4.7
+  significant, On@100 -3.8 significant (V2N better). The released V2N is silent again
+  (5.9; P03 24.5, the others 0.3-1.6), as SKN3.
+
+### Part 8: valid-calibrated variants, results (runner, 2026-12-22 11:49 -> 2026-12-22, all jobs done)
+
+No model trained or changed: only decoding, chosen on valid (SKLN1c_p05 first stopped on a
+MIDI-writing limit, fixed, see part 8 above; no number changed).
+
+| variant | runs | On@50 | On@100 | OnOff@50 | Frame |
+|---|---|---|---|---|---|
+| SKE1c (our split) | s1 / s2 / s3 | 49.1 / 79.5 / 77.5 | 50.1 / 81.7 / 80.0 | 46.3 / 72.3 / 70.7 | 38.1 / 64.7 / 64.0 |
+| SKE4c (our split) | s2 / s3 | 68.7 / 72.5 | 70.8 / 74.5 | 65.5 / 64.4 | 54.3 / 58.5 |
+| SKN1c (our split, not reported) | 1 | 77.9 | 86.5 | 68.3 | 71.2 |
+| SKN3b (our split, not reported) | 1 | 0.8 | 1.2 | 0.4 | 0.8 |
+| SKL1c (LOPO) | s1 / s2 / s3 | 88.9 / 84.0 / 84.7 | 91.3 / 86.5 / 87.3 | 83.2 / 79.0 / 79.5 | 78.4 / 73.2 / 73.6 |
+| SKL4c (LOPO) | s2 / s3 | 89.0 / 89.1 | 91.8 / 92.0 | 83.7 / 83.1 | 77.3 / 78.1 |
+| SKLN1c (LOPO, not reported) | 1 | 86.8 | 92.2 | 75.7 | 76.9 |
+| SKLN3b (LOPO, not reported) | 1 | 4.3 | 11.7 | 1.9 | 7.7 |
+
+What valid chose: KeyWise (30 runs) always moves its notes EARLIER, -10 ms (24 runs) or
+-20 ms (6), black keys +0 or +10 ms more, onset rule centroid in 26 of 30 (first in 4);
+V2N's trained runs always LATER, +10 ms (our split, P03, P06) or +20 ms (P04, P05, P07).
+SKN3b thresholds 0.60 / 0.40 (valid P03; the same on fold P07), the other folds 0.05-0.10 /
+0.10-0.20.
+* **KeyWise c: a small, steady gain at 50 ms.** c - base: our split SKE1 On@50 +0.8 [+0.5,
+  +1.1] significant, onset+offset@50 +1.7 significant, frame -0.8 significant (worse);
+  SKE4 On@50 +0.3 [+0.0, +0.6], p_Holm 0.051 **not significant**, onset+offset@50 -1.5 and
+  frame -1.1 significant (worse). LOPO SKL1 On@50 +0.95 [+0.7, +1.2], onset+offset@50
+  +2.2, both significant, frame +0.3 not significant; SKL4 On@50 +0.5 [+0.2, +0.8],
+  onset+offset@50 +2.3, both significant, frame +0.3 [-0.1, +0.7] not significant. On@100
+  +0.1 to +0.2 everywhere. The biggest single change: SKL1 s1 on P07 86.0 -> 90.1. So
+  KeyWise's timing was nearly right; c does not touch the missing-notes problem (SKE1c s1
+  stays 49.1).
+* **V2N's 50 ms gap was its timing.** SKN1c - SKN1 = +5.8 On@50 (72.1 -> 77.9), SKLN1c -
+  SKLN1 = +6.6 (80.2 -> 86.8), On@100 unchanged. After both sides are calibrated:
+  our split V2N ahead (SKE1c - SKN1c On@50 -9.2, SKE4c - SKN1c -7.3, all metrics but
+  SKE4c's onset+offset@50 significant); LOPO fine-tuned KeyWise still ahead at 50 ms
+  (SKL4c - SKLN1c +2.3 [+0.9, +3.6] significant, onset+offset@50 +7.7 significant, On@100
+  -0.3 not significant, frame +0.75 [-0.45, +1.93] not significant); KeyWise from scratch
+  level at 50 ms (SKL1c - SKLN1c -0.9 [-2.3, +0.5] not significant), V2N ahead at 100 ms
+  (-3.8 significant), KeyWise ahead on onset+offset@50 (+4.9 significant).
+* **The released V2N is not a threshold problem.** Thresholds chosen on valid do not help
+  (our split 1.1 -> 0.8, LOPO 5.9 -> 4.3): on SKY it misses the notes, not only the cut-off.
