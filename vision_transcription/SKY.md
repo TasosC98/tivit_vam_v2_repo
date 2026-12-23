@@ -956,3 +956,45 @@ reference notes; "best" = the best of the five thresholds ON TEST, an upper boun
 * Then `bash scripts/sky_all.sh start` runs `SKH_tags` again, then `SKH_eval` (GPU) and
   `SKH_report`. Later: whether MediaPipe can be made to work on 220819 (only matters for
   hands trained on SKY with the 2022 players).
+
+### Part 10: results (runner, 2026-12-23, `SKH_tags` -> `SKH_eval` (2.1 min) -> `SKH_report`)
+
+`results/SKH_report.txt`; 566 clips scored (240828 + 240523), 220819 left out (158 clips,
+training players; MediaPipe found both hands on 12.0 % of its frames). Tags: 240828 SWAP
+(98.4 % of 29,032 notes), 240523 SWAP (93.4 %). Hand + finger %, note-sequence decoder,
+mean of 3 seeds, test players P04 / P06 / P07:
+
+| method | hand A+B | h+f A+B | tier A | tier B | tier C | human (2,269) |
+|---|---|---|---|---|---|---|
+| KeyWise-H jitter 0 (chosen on P03) | 98.76 | 89.65 | 92.65 | 72.09 | 50.63 | 79.23 |
+| KeyWise-H jitter 0.0025 | 98.79 | 89.81 | 92.74 | 72.68 | 49.78 | 80.71 |
+| KeyWise-H jitter 0.005 | 98.73 | 88.25 | 91.23 | 70.86 | 49.73 | 80.51 |
+| KeyWise-H jitter 0.01 | 98.41 | 84.13 | 86.99 | 67.39 | 48.42 | 76.45 |
+| At Your Fingertips | 98.49 | 89.01 | 92.40 | 69.20 | 46.96 | 80.52 |
+| key-ROI rule | 98.59 | 87.36 | 91.18 | 65.02 | 45.90 | 80.52 |
+| nearest fingertip | 98.52 | 88.13 | 91.49 | 68.51 | 46.93 | 79.81 |
+| pitch split C4 (hand only) | 79.79 | - | - | - | - | - |
+
+* Level chosen on P03 (A+B, h+f, seq, seed mean): jitter 0 85.00 / 0.0025 84.95 / 0.005 83.61 /
+  0.01 79.52 -> 0 (a tie with 0.0025).
+* **Pre-registered criterion: NOT PASSED.** Hand 98.76 % >= 98 yes (seeds 98.75 / 98.52 /
+  98.99); hand + finger 89.65 vs At Your Fingertips 89.01 = **+0.64 [+0.11, +1.18]**
+  (clips resampled): significant, far below +5; 0 of 3 seeds pass alone (seeds 89.7 / 89.2
+  / 90.0).
+* Frame read-out: 89.66 at jitter 0, falls with jitter (88.00 / 80.91 / 70.25), as on PianoVAM.
+* Per player (A+B, chosen level vs AYF, h+f): P04 90.1 vs 89.7, P06 88.4 vs 88.0, P07 90.5 vs
+  89.4 (hand 97.8 / 99.4 / 99.1); valid P03 85.0 vs 84.8; training players (unseen too) P05
+  83.6 vs 82.5 (hand 97.1), P08 (240523) 81.6 vs 78.8 (hand 93.7).
+* Reading (not tested): (1) SKY's landmarks are clean (both hands on 99 % of the frames, a
+  fingertip on the pressed key for 85-93 % of the notes), so the rules are already strong
+  (AYF 89.0 here, 86.1 on PianoVAM's manual labels). On PianoVAM the model's gain sits where
+  the landmarks are poor: on the 3 manual test recordings the key-ROI rule is 68.7 / 84.0 /
+  94.7 % and the new cj0025 / cj01 runs 81-91 / 86-91 / 86-98 %. (2) The references cap what
+  can be shown: the automatic labels agree with the human ones on 81.3 % (A+B); on the
+  human-labelled notes every method is at 79-81 % (KeyWise-H 79.2, AYF 80.5; report only).
+  (3) Timing: best landmark shift -3 label frames on SKY vs -1 on PianoVAM (not corrected,
+  as pre-registered).
+* Next, for the user and the professor (none started): robustness on SKY's clean landmarks
+  (the PianoVAM corruption tests, pre-registered; no training); error analysis on the human
+  labels (no training); KeyWise-H trained / fine-tuned on SKY with LOPO (new weights:
+  professor first).
