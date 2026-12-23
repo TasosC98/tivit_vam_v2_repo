@@ -936,3 +936,23 @@ reference notes; "best" = the best of the five thresholds ON TEST, an upper boun
   have a hand on their frames, the tag agreement, how many have a fingertip within 1/4 key
   one frame after the onset, and the time shift (-3..+3 s) where most do. Its output says
   what to fix (a reading fix is a bug fix: no model change); then `tags` runs again.
+* **Diagnosis (`results/SKH_diag.txt`, 392 training + valid clips):** the reading is right
+  and the 2024 landmarks work. 240828 P03 / P05 and 240523 P08: a hand on 99.9-100 % of the
+  notes; with the tags swapped (as PianoVAM) the key-ROI hand is the labels' hand for 99.3 /
+  97.7 / 93.4 %; a fingertip within 1/4 key of the pressed key for 85-93 % at shift 0, 94-99 %
+  at the best shift (-3 label frames, i.e. the finger on the key ~0.1 s before the label
+  onset; report only, nothing is shifted). Every wrong reading (mirrored, turned, fps x2
+  / /2) is far worse. **220819 (P01, P02, P08, P09): MediaPipe itself fails** -- both hands
+  found on 3-20 % of the frames (2024: 98-99 %), a hand on 18-54 % of the notes, a fingertip
+  on the key for 7-29 % under every reading and shift. By eye (a 220819 frame of P02): the
+  players wear black motion-capture straps with markers over the backs of their hands and
+  a marker cap over the wrists; the 2024 players have bare hands with small markers.
+* **Rule (2026-12-23, after the diagnosis; Claude, for the user to confirm):** a session
+  whose tag decision is unclear (< 80 %) is LEFT OUT of the hand evaluation when it has no
+  valid or test player, with the reason in `SKH_tags.json` / `left_out.json` and in the
+  report; a session WITH valid or test players still stops everything. This leaves out
+  220819 (training players only, 158 clips). The pre-registered test is unchanged: valid
+  P03 and test P04 / P06 / P07 are all 240828, where the landmarks work. No model change.
+* Then `bash scripts/sky_all.sh start` runs `SKH_tags` again, then `SKH_eval` (GPU) and
+  `SKH_report`. Later: whether MediaPipe can be made to work on 220819 (only matters for
+  hands trained on SKY with the 2022 players).

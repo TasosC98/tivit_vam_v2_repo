@@ -179,27 +179,39 @@ def hand_agreement(notes: Sequence[Note], cls: np.ndarray, mask: np.ndarray, tra
     return int((ok & mask).sum())
 
 
-def choose_tags(counts: Dict[str, Dict[str, int]]) -> Dict[str, Any]:
+def choose_tags(counts: Dict[str, Dict[str, int]], needed: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     """Per session: {'stored': agree, 'swapped': agree, 'n': notes} -> the decision.
-    Stops when a session has no notes or the better convention explains < 80 % of the
-    hands (then the landmarks, corners or labels are wrong, and no tag choice fixes it)."""
-    out: Dict[str, Any] = {"swap": {}, "agreement": {}}
+    A session is unclear when it has no notes or the better convention explains < 80 % of
+    the hands (then the landmarks, corners or labels are wrong, and no tag choice fixes
+    it). An unclear session in ``needed`` (it has valid or test players; default: every
+    session) stops everything; any other is left out of the hand evaluation, with the
+    reason (``left_out``). SKY 220819: MediaPipe finds the hands on 13-37 % of the frames
+    only (SKY.md part 10), and that session has training players only."""
+    out: Dict[str, Any] = {"swap": {}, "agreement": {}, "left_out": {}}
+    needed = set(counts) if needed is None else set(needed)
     lines, bad = [], False        # every session is checked and named before stopping
     for s, c in sorted(counts.items()):
         if c["n"] == 0:
-            lines.append(f"session {s}: no labelled notes with landmarks on the non-test players")
+            ok, why = False, "no labelled notes with landmarks on the non-test players"
+            lines.append(f"session {s}: {why}")
+        else:
+            a0, a1 = c["stored"] / c["n"], c["swapped"] / c["n"]
+            ok = max(a0, a1) >= MIN_TAG_AGREEMENT
+            why = (f"the key-ROI rule gives the labels' hand for only {100 * a0:.1f} % (tags as stored) / "
+                   f"{100 * a1:.1f} % (swapped) of {c['n']} notes")
+            lines.append(f"session {s}: the key-ROI rule gives the labels' hand for {100 * a0:.1f} % (tags as stored) "
+                         f"/ {100 * a1:.1f} % (swapped) of {c['n']} notes: {'clear' if ok else 'only, NOT clear'}")
+            out["agreement"][s] = {"stored": round(a0, 4), "swapped": round(a1, 4), "notes": c["n"]}
+        if ok:
+            out["swap"][s] = bool(a1 > a0)
+        elif s in needed:
             bad = True
-            continue
-        a0, a1 = c["stored"] / c["n"], c["swapped"] / c["n"]
-        ok = max(a0, a1) >= MIN_TAG_AGREEMENT
-        bad |= not ok
-        lines.append(f"session {s}: the key-ROI rule gives the labels' hand for {100 * a0:.1f} % (tags as stored) / "
-                     f"{100 * a1:.1f} % (swapped) of {c['n']} notes: {'clear' if ok else 'only, NOT clear'}")
-        out["swap"][s] = bool(a1 > a0)
-        out["agreement"][s] = {"stored": round(a0, 4), "swapped": round(a1, 4), "notes": c["n"]}
+        else:                     # no valid or test player in it: left out of the hand evaluation
+            out["left_out"][s] = why
+            lines[-1] += " -> LEFT OUT (no valid or test player in this session)"
     if bad:
-        raise SystemExit("\n".join(lines) + "\nstopped (bash scripts/sky_hands.sh diagnose: where the landmarks "
-                         "and the notes disagree)")
+        raise SystemExit("\n".join(lines) + "\nstopped: a session with valid or test players is not clear "
+                         "(bash scripts/sky_hands.sh diagnose: where the landmarks and the notes disagree)")
     return out
 
 
@@ -211,6 +223,7 @@ def cmd_tags(cfg: Dict[str, Any], out_json: Path, splits: Sequence[str]) -> None
     recs = [r for r in recordings_from_cfg(cfg) if r.split in splits]
     counts: Dict[str, Dict[str, int]] = defaultdict(lambda: {"stored": 0, "swapped": 0, "n": 0})
     best_shift: Dict[str, List[int]] = defaultdict(list)
+    found: Dict[str, List[float]] = defaultdict(list)       # MediaPipe: both hands found (share of frames)
     shifts = list(range(-6, 7))
     missing = []
     t0 = time.time()
@@ -227,6 +240,7 @@ def cmd_tags(cfg: Dict[str, Any], out_json: Path, splits: Sequence[str]) -> None
         for name, swap in (("stored", False), ("swapped", True)):
             counts[s][name] += hand_agreement(notes, cls, mask, tracks[swap], fps, lf)
         counts[s]["n"] += int(mask.sum())
+        found[s].append(float(H.landmark_meta(cfg, r.record_time).get("both_present", np.nan)))
         d, _ = H.alignment_curve(tracks[False], notes, fps, shifts)    # either hand: tags do not matter
         if np.isfinite(d).any():
             best_shift[s].append(shifts[int(np.nanargmin(d))])
@@ -234,7 +248,13 @@ def cmd_tags(cfg: Dict[str, Any], out_json: Path, splits: Sequence[str]) -> None
             print(f"  {i + 1}/{len(recs)} clips ({time.time() - t0:.0f} s)", flush=True)
     if missing:
         raise SystemExit(f"{len(missing)} clips have no landmarks yet (e.g. {missing[0]}): run the landmarks first")
-    dec = choose_tags(dict(counts))
+    print("MediaPipe found both hands on (share of frames, mean over the clips; no labels needed):")
+    for s, v in sorted(found.items()):
+        print(f"  session {s}: {100 * np.nanmean(v):5.1f} % ({len(v)} clips)")
+    needed = sorted({session_of(r) for r in recordings_from_cfg(cfg) if r.split in ("valid", "test")})
+    dec = choose_tags(dict(counts), needed)
+    for s in dec["left_out"]:
+        dec["left_out"][s] += f"; MediaPipe found both hands on {100 * np.nanmean(found[s]):.1f} % of the frames"
     dec["splits"] = list(splits)
     dec["sync_best_shift_frames"] = {s: {"median": float(np.median(v)), "clips": len(v),
                                          "within_1": round(float(np.mean(np.abs(v) <= 1)), 3)}
@@ -242,8 +262,11 @@ def cmd_tags(cfg: Dict[str, Any], out_json: Path, splits: Sequence[str]) -> None
     print(f"hand tag convention, chosen on the {'+'.join(splits)} players only "
           f"(key-ROI rule's hand vs the labels' hand, tiers A+B):")
     for s, a in dec["agreement"].items():
+        verdict = "LEFT OUT" if s in dec["left_out"] else "SWAP" if dec["swap"][s] else "as stored"
         print(f"  session {s}: tags as stored {100 * a['stored']:5.1f} %, swapped {100 * a['swapped']:5.1f} % "
-              f"of {a['notes']} notes -> {'SWAP' if dec['swap'][s] else 'as stored'}")
+              f"of {a['notes']} notes -> {verdict}")
+    for s, why in dec["left_out"].items():
+        print(f"  LEFT OUT of the hand evaluation: session {s} (no valid or test player): {why}")
     print("landmarks vs notes in time (report only; label frames of 1/fps, + = landmarks later): "
           "best shift per clip, median")
     for s, v in dec["sync_best_shift_frames"].items():
@@ -425,10 +448,17 @@ def cmd_evaluate(cfg: Dict[str, Any], tags_path: Path, models: Sequence[str], ou
     out_dir.mkdir(parents=True, exist_ok=True)
     want = {f"p_seq__{n}" for n, _, _ in loaded}
     missing: Dict[str, List[str]] = defaultdict(list)
+    left = tags.get("left_out") or {}
+    skipped: Dict[str, int] = defaultdict(int)
     print(f"{len(recs)} clips ({', '.join(splits)}), {len(loaded)} hand models, device {device} -> {out_dir}",
           flush=True)
     t0 = time.time()
     for i, r in enumerate(recs):
+        if session_of(r) in left:                  # the tag step left it out (training players only)
+            if r.split in ("valid", "test"):
+                raise SystemExit(f"{r.record_time} ({r.split}) is in session {session_of(r)}, left out in {tags_path}")
+            skipped[session_of(r)] += 1
+            continue
         dst = out_dir / f"{r.record_time}.npz"
         if dst.exists():
             with np.load(dst) as z:
@@ -463,6 +493,10 @@ def cmd_evaluate(cfg: Dict[str, Any], tags_path: Path, models: Sequence[str], ou
             print(f"  {i + 1}/{len(recs)} clips ({time.time() - t0:.0f} s)", flush=True)
     for sp, v in missing.items():
         print(f"  {sp}: {len(v)} clips without landmarks (e.g. {v[0]})", flush=True)
+    for s, k in sorted(skipped.items()):
+        print(f"  left out: session {s}, {k} clips ({left[s]})", flush=True)
+    (out_dir / "left_out.json").write_text(json.dumps({s: {"clips": k, "why": left[s]} for s, k in skipped.items()},
+                                                      indent=1), encoding="utf-8")
     if missing.get("valid") or missing.get("test"):
         raise SystemExit("valid / test clips without landmarks: stopped (run the landmarks first)")
     print(f"done in {(time.time() - t0) / 60:.1f} min")
@@ -528,7 +562,7 @@ def bootstrap_diff(n: np.ndarray, a: np.ndarray, b: np.ndarray, reps: int = 2000
     return float(np.percentile(d, 2.5)), float(np.percentile(d, 97.5))
 
 
-def report(tally: Tally, cfg: Dict[str, Any]) -> List[str]:
+def report(tally: Tally, cfg: Dict[str, Any], left_out: Optional[Dict[str, Any]] = None) -> List[str]:
     sp = cfg["data"]["sky_splits"]
     pl = np.array([c["player"] for c in tally.clips])
     split = np.array([c["split"] for c in tally.clips])
@@ -543,6 +577,9 @@ def report(tally: Tally, cfg: Dict[str, Any]) -> List[str]:
     L.append(f"KeyWise-H zero-shot on SKY-Piano: {len(tally.clips)} clips; hand models {', '.join(models)}")
     L.append(f"test players {', '.join(test_p)} | valid {', '.join(valid_p)} | the others are extra (all are unseen: "
              f"the models never saw SKY)")
+    L.append(f"sessions scored: {', '.join(sorted({str(c.get('session', '?')) for c in tally.clips}))}")
+    for s, v in sorted((left_out or {}).items()):
+        L.append(f"LEFT OUT: session {s}, {v['clips']} clips of training players ({v['why']})")
     for ls in LABEL_SETS:
         L.append(f"  notes with {ls:5s} labels: test {tally.acc(RULES[0], ls, sel_test)[0]:6d}, "
                  f"valid {tally.acc(RULES[0], ls, sel_valid)[0]:6d}, all {tally.acc(RULES[0], ls, np.ones(len(pl), bool))[0]:6d}")
@@ -629,7 +666,8 @@ def cmd_report(cfg: Dict[str, Any], in_dir: Path) -> None:
             z = {k: zz[k] for k in zz.files}
         meta = json.loads(str(z.pop("meta")))
         t.add(meta, z)
-    print("\n".join(report(t, cfg)))
+    lo = in_dir / "left_out.json"
+    print("\n".join(report(t, cfg, json.loads(lo.read_text(encoding="utf-8")) if lo.exists() else {})))
 
 
 # ===================================================================== videos

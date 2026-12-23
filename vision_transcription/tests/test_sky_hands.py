@@ -110,7 +110,9 @@ def _tree(tmp_path):
         # MediaPipe's tags on a top view are MIRRORED: the pianist's left hand is tagged "Right"
         (lm_dir / f"{name}.json").write_text(json.dumps({str(k): {"Left": right, "Right": left} for k in range(n)}))
         (lm_dir / f"{name}.meta.json").write_text(json.dumps({"native_fps": FPS[ses], "size": [1920, 1080],
-                                                             "frames": n, "rotate180": ses == "240828"}))
+                                                             "frames": n, "rotate180": ses == "240828",
+                                                             "present": {"Left": 1.0, "Right": 1.0},
+                                                             "both_present": 1.0}))
     (tmp_path / "corners.json").write_text(json.dumps(corners))
     cfg = load_config(str(ROOT / "configs" / "sky_hands.yaml"))
     cfg["data"].update(root=str(root), sky_splits=SPLITS, sky_corners=str(tmp_path / "corners.json"))
@@ -226,13 +228,11 @@ def test_native_fps_auto_reads_the_clip_meta(tmp_path):
 
 
 # ------------------------------------------------------------------ evaluate + report
-def test_evaluate_and_report_choose_the_level_on_valid_and_score_test(tmp_path, monkeypatch, capsys):
-    pytest.importorskip("pretty_midi")
+def _fake_hand_models(monkeypatch):
+    """Stand-ins for the PianoVAM hand models (no torch): the automatic labels, with wrong
+    fingers on the VALID player for jitter > 0; the names j<level>_s<seed>=..."""
     from pianovam_vision import hand_notes as HN
 
-    cfg = _tree(tmp_path)
-    tags = tmp_path / "tags.json"
-    SH.cmd_tags(cfg, tags, ["train", "valid"])
     monkeypatch.setitem(sys.modules, "torch", NS(cuda=NS(is_available=lambda: False)))
 
     def load(path, device):
@@ -252,7 +252,15 @@ def test_evaluate_and_report_choose_the_level_on_valid_and_score_test(tmp_path, 
 
     monkeypatch.setattr(HN, "load_note_model", load)
     monkeypatch.setattr(HN, "predict_noteset", predict)
-    models = [f"j{lv}_s{s}=lv{lv}_s{s}.pt" for lv in (0.0, 0.005) for s in (1, 2)]
+    return [f"j{lv}_s{s}=lv{lv}_s{s}.pt" for lv in (0.0, 0.005) for s in (1, 2)]
+
+
+def test_evaluate_and_report_choose_the_level_on_valid_and_score_test(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("pretty_midi")
+    cfg = _tree(tmp_path)
+    tags = tmp_path / "tags.json"
+    SH.cmd_tags(cfg, tags, ["train", "valid"])
+    models = _fake_hand_models(monkeypatch)
     out = tmp_path / "npz"
     SH.cmd_evaluate(cfg, tags, models, out, ["train", "valid", "test"])
     assert sorted(p.stem for p in out.glob("*.npz")) == ["P01_technique1_a_r1", "P03_graded_b_r1",
@@ -268,6 +276,36 @@ def test_evaluate_and_report_choose_the_level_on_valid_and_score_test(tmp_path, 
     assert "3. TEST, the 2,269 hand-labelled notes" in text
     with pytest.raises(SystemExit, match="corner_jitter"):                   # a name that lies about its level
         SH.cmd_evaluate(cfg, tags, ["j0.01_s1=lv0.005_s1.pt"], tmp_path / "npz2", ["test"])
+
+
+def test_a_training_only_session_whose_landmarks_fail_is_left_out_with_its_reason(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("pretty_midi")
+    cfg = _tree(tmp_path)
+    # SKY 220819: MediaPipe finds (almost) no hands; that session has training players only (P01 here)
+    jp = H.skeleton_json_path(cfg, "P01_technique1_a_r1")
+    jp.write_text(json.dumps({str(k): {"Left": None, "Right": None} for k in range(240)}))
+    mp = jp.with_name("P01_technique1_a_r1.meta.json")
+    mp.write_text(json.dumps(dict(json.loads(mp.read_text()), present={"Left": 0.0, "Right": 0.0}, both_present=0.0)))
+    tags = tmp_path / "tags.json"
+    SH.cmd_tags(cfg, tags, ["train", "valid"])
+    dec = json.loads(tags.read_text())
+    assert dec["swap"] == {"240828": True} and list(dec["left_out"]) == ["220819"]
+    assert "no valid or test player" in capsys.readouterr().out
+    assert "both hands on 0.0 %" in dec["left_out"]["220819"]
+    out = tmp_path / "npz"
+    SH.cmd_evaluate(cfg, tags, _fake_hand_models(monkeypatch), out, ["train", "valid", "test"])
+    assert sorted(p.stem for p in out.glob("*.npz")) == ["P03_graded_b_r1", "P04_graded_c_r1", "P05_free_d_r1"]
+    assert json.loads((out / "left_out.json").read_text())["220819"]["clips"] == 1
+    capsys.readouterr()
+    SH.cmd_report(cfg, out)
+    text = capsys.readouterr().out
+    assert "sessions scored: 240828" in text.splitlines()
+    assert "LEFT OUT: session 220819, 1 clips" in text
+    # a session with valid or test players is never left out: it stops everything
+    with pytest.raises(SystemExit, match="valid or test players is not clear"):
+        SH.choose_tags({"240828": {"stored": 17, "swapped": 26, "n": 100}}, ["240828"])
+    assert SH.choose_tags({"220819": {"stored": 17, "swapped": 26, "n": 100},
+                           "240828": {"stored": 1, "swapped": 95, "n": 100}}, ["240828"])["left_out"].keys() == {"220819"}
 
 
 # ------------------------------------------------------------------ scripts/extract_landmarks.py
