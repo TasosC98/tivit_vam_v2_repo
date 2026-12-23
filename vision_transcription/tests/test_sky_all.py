@@ -180,7 +180,7 @@ def test_part9_diagnoses_every_run_and_part10_runs_the_hand_test_in_order():
     assert names.index("SKL4c_vs_SKLN1c") < min(names.index(n) for n in tg)      # after part 8
 
     order = ["SKH_landmarks", "SKH_train_cj0025", "SKH_train_cj01", "SKH_tags", "SKH_eval", "SKH_report"]
-    assert [n for n in names if n.startswith("SKH_")] == order
+    assert [n for n in names if n.startswith("SKH_")][:len(order)] == order
     assert names.index("TG_summary") < names.index("SKH_landmarks")
     by = {p[1]: p for p in jobs}
     script = (ROOT / "scripts" / "sky_hands.sh").read_text(encoding="utf-8")
@@ -321,3 +321,32 @@ def test_finetune_config_is_the_paper_recipe_with_e4_changes():
     t = {k: v for k, v in ft["train"].items() if sky["train"].get(k) != v}
     assert t == {"init_from": "runs/vam_full_s2/best.pt", "lr": 0.0002, "epochs": 12,
                  "warmup_frac": 0.05, "out_dir": "runs/sky_finetune"}
+
+
+def test_parts_11_to_13_follow_part_10_through_sky_hands_stages():
+    """Part 11 (robustness, zero-shot models), part 12 (error analysis) and part 13 (KeyWise-H
+    trained on SKY, LOPO) run after part 10's report, in this order, through stages that
+    scripts/sky_hands.sh has; the GPU ones wait for the GPU; their outputs never overwrite part
+    10's; fine-tuning starts from the no-jitter PianoVAM runs at a third of the recipe's lr."""
+    import re
+
+    jobs = list(_jobs())
+    names = [p[1] for p in jobs]
+    by = {p[1]: p for p in jobs}
+    order = ["SKH_report", "SKH_robust", "SKH_robust_report", "SKH_errors", "SKH_lopo_scratch", "SKH_lopo_ft",
+             "SKH_lopo_report"]
+    assert [n for n in names if n in order] == order
+    script = (ROOT / "scripts" / "sky_hands.sh").read_text(encoding="utf-8")
+    stages = set(re.findall(r"^  ([a-z-]+)\)\s", script, flags=re.M))
+    for n, kind, stage in (("SKH_robust", "gcmd", "robust"), ("SKH_robust_report", "cmd", "robust-report"),
+                           ("SKH_errors", "cmd", "errors"), ("SKH_lopo_scratch", "gcmd", "lopo-scratch"),
+                           ("SKH_lopo_ft", "gcmd", "lopo-ft"), ("SKH_lopo_report", "cmd", "lopo-report")):
+        p = by[n]
+        assert p[0] == kind and p[3:6] == ["bash", "scripts/sky_hands.sh", stage] and stage in stages, p
+    outs = [by[n][2] for n in order]
+    assert len(set(outs)) == len(outs) and "results/SKH_report.txt" == outs[0]
+    assert re.search(r"^ROBUST=out/sky_hands/robust$", script, flags=re.M)
+    assert re.search(r"^LOPO_PRED=out/sky_hands/lopo$", script, flags=re.M)
+    assert re.search(r"^FT_FROM=runs/hn/official_keyrel ", script, flags=re.M)
+    assert re.search(r"^FT_LR=0\.0003 ", script, flags=re.M)
+

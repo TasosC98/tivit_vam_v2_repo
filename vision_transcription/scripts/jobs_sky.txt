@@ -343,6 +343,22 @@ cmd    SKH_tags          results/SKH_tags.txt          bash scripts/sky_hands.sh
 gcmd   SKH_eval          results/SKH_eval.txt          bash scripts/sky_hands.sh evaluate
 cmd    SKH_report        results/SKH_report.txt        bash scripts/sky_hands.sh report
 #
+# ---- part 11: KeyWise-H robustness on SKY (2026-12-23, after part 10's result; the user asked for it).
+# PianoVAM's nine test-time damages (scripts/hands_reports.sh) on the TEST players' landmarks; the
+# 12 zero-shot models and the rules on the same damaged landmarks. Criterion fixed before running
+# (SKY.md part 11). No training, no model change.
+gcmd   SKH_robust        results/SKH_robust_eval.txt   bash scripts/sky_hands.sh robust
+cmd    SKH_robust_report results/SKH_robust.txt        bash scripts/sky_hands.sh robust-report
+# ---- part 12: error analysis (diagnosis on the test players; decides nothing)
+cmd    SKH_errors        results/SKH_errors.txt        bash scripts/sky_hands.sh errors
+# ---- part 13: KeyWise-H TRAINED on SKY, leave one player out over P03-P07 (NEW WEIGHTS; SKY.md
+# part 13): from scratch (the PianoVAM recipe on SKY data) and fine-tuned from PianoVAM
+# (official_keyrel, same seed, lr / 3); 5 folds x 3 seeds each (~10 min a run), then the report
+# on the same notes as part 10. Criterion fixed before running.
+gcmd   SKH_lopo_scratch  results/SKH_lopo_scratch.txt  bash scripts/sky_hands.sh lopo-scratch
+gcmd   SKH_lopo_ft       results/SKH_lopo_ft.txt       bash scripts/sky_hands.sh lopo-ft
+cmd    SKH_lopo_report   results/SKH_lopo.txt          bash scripts/sky_hands.sh lopo-report
+#
 # ---- optional (decided at gate 4; uncomment to add -- the runner reads this file again
 # before every job, so they can be added while it runs). Paper-1 ablations on SKY:
 # SKA1 = one global strip model (no tiles), SKE7 = KeyWise + velocity head (named variants).
@@ -353,7 +369,5 @@ cmd    SKH_report        results/SKH_report.txt        bash scripts/sky_hands.sh
 #train  sky_vel_s2       tiled  configs/sky_vel.yaml       SKE7s2_sky_vel       full_f1  train.seed=1235
 #train  sky_vel_s3       tiled  configs/sky_vel.yaml       SKE7s3_sky_vel       full_f1  train.seed=1236
 #
-# ---- hands (KeyWise-H on SKY): part 10 above runs the rules, the pre-registered criterion on
-# tiers A+B AND on the 2,269 human-labelled notes (user, 2026-12-10) and the corner-jitter
-# levels (chosen on P03). Still to add after its results: video models zero-shot, in-domain
-# LOPO, end to end on the SKE1 / SKE4 notes.
+# ---- hands (KeyWise-H on SKY): parts 10-13 above. Not added: the video hand models zero-shot,
+# hands end to end on the SKE1 / SKE4 notes.

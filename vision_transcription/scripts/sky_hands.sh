@@ -12,6 +12,12 @@
 #   bash scripts/sky_hands.sh evaluate    the 12 hand models (4 jitter levels x 3 seeds) + the
 #                                         rules on every clip -> out/sky_hands/zeroshot/*.npz (GPU)
 #   bash scripts/sky_hands.sh report      the tables, the level chosen on valid, the criterion
+#   bash scripts/sky_hands.sh robust      part 11: the same models + rules on DAMAGED test landmarks (GPU)
+#   bash scripts/sky_hands.sh robust-report   part 11's table and its criterion (fixed before running)
+#   bash scripts/sky_hands.sh errors      part 12: where the model and the rules go wrong (diagnosis)
+#   bash scripts/sky_hands.sh lopo-scratch    part 13: KeyWise-H TRAINED on SKY, from scratch, LOPO (GPU)
+#   bash scripts/sky_hands.sh lopo-ft     part 13: the same, fine-tuned from the PianoVAM model (GPU)
+#   bash scripts/sky_hands.sh lopo-report part 13's table and its criterion (fixed before running)
 #   bash scripts/sky_hands.sh check       what exists (MediaPipe, landmarks, hand models)
 #
 # Settings (environment): MP_PY (MediaPipe's own python, default ~/venvs/mediapipe/bin/python;
@@ -26,6 +32,11 @@ WORKERS="${SKH_WORKERS:-8}"
 PAIRS=logs/sky_hand_videos.tsv
 TAGS=results/SKH_tags.json
 OUT=out/sky_hands/zeroshot
+ROBUST=out/sky_hands/robust
+LOPO_RUNS=runs/hn_sky
+LOPO_PRED=out/sky_hands/lopo
+FT_FROM=runs/hn/official_keyrel           # PianoVAM, no jitter (the level chosen on P03), seeds 1-3
+FT_LR=0.0003                              # fine-tuning: the recipe's 1e-3 / 3, as the notes (6e-4 -> 2e-4)
 # jitter level (share of the keyboard width; 0.005 = 1/4 white key) -> its PianoVAM runs
 MODELS=("j0=runs/hn/official_keyrel" "j0.0025=runs/hn/official_cj0025"
         "j0.005=runs/hn/official_cornerjit" "j0.01=runs/hn/official_cj01")
@@ -86,13 +97,42 @@ do_diagnose() {
   python -m pianovam_vision.sky_hands diagnose --config "$CONFIG" --splits train,valid
 }
 
-do_evaluate() {
-  local -a args=()
+MARGS=()
+need_models() {
   local line
   [ -f "$TAGS" ] || die "no $TAGS (run: bash scripts/sky_hands.sh tags)"
-  while IFS= read -r line; do args+=("$line"); done < <(model_args) || true
-  [ "${#args[@]}" -eq $(( 2 * ${#MODELS[@]} * ${#SEEDS[@]} )) ] || die "hand models missing (bash scripts/sky_hands.sh check)"
-  python -m pianovam_vision.sky_hands evaluate --config "$CONFIG" --tags "$TAGS" --out "$OUT" "${args[@]}"
+  MARGS=()
+  while IFS= read -r line; do MARGS+=("$line"); done < <(model_args) || true
+  [ "${#MARGS[@]}" -eq $(( 2 * ${#MODELS[@]} * ${#SEEDS[@]} )) ] || die "hand models missing (bash scripts/sky_hands.sh check)"
+}
+
+do_evaluate() {
+  need_models
+  python -m pianovam_vision.sky_hands evaluate --config "$CONFIG" --tags "$TAGS" --out "$OUT" "${MARGS[@]}"
+}
+
+do_robust() {
+  need_models
+  python -m pianovam_vision.sky_hands robust --config "$CONFIG" --tags "$TAGS" --out "$ROBUST" "${MARGS[@]}"
+}
+
+do_robust_report() {
+  python -m pianovam_vision.sky_hands robust-report --config "$CONFIG" --dir "$ROBUST" --clean "$OUT"
+}
+
+do_errors() {
+  python -m pianovam_vision.sky_hands errors --config "$CONFIG" --dir "$OUT"
+}
+
+do_lopo() {                   # $1 = sky (from scratch) | skyft (fine-tuned)
+  local -a extra=()
+  [ -f "$TAGS" ] || die "no $TAGS (run: bash scripts/sky_hands.sh tags)"
+  [ "$1" = skyft ] && extra=(--init_dir "$FT_FROM" --hn_set "hand_notes.lr=$FT_LR")
+  python -m pianovam_vision.sky_hands lopo --config "$CONFIG" --tags "$TAGS" --name "$1"     --runs "$LOPO_RUNS" --pred "$LOPO_PRED" --seeds 1,2,3 "${extra[@]}"
+}
+
+do_lopo_report() {
+  python -m pianovam_vision.sky_hands lopo-report --config "$CONFIG" --zeroshot "$OUT" --pred "$LOPO_PRED"
 }
 
 do_report() {
@@ -106,5 +146,11 @@ case "${1:-}" in
   diagnose)  do_diagnose;;
   evaluate)  do_evaluate;;
   report)    do_report;;
-  *) echo "usage: bash scripts/sky_hands.sh check|landmarks|tags|diagnose|evaluate|report"; exit 2;;
+  robust)    do_robust;;
+  robust-report) do_robust_report;;
+  errors)    do_errors;;
+  lopo-scratch)  do_lopo sky;;
+  lopo-ft)   do_lopo skyft;;
+  lopo-report)   do_lopo_report;;
+  *) echo "usage: bash scripts/sky_hands.sh check|landmarks|tags|diagnose|evaluate|report|robust|robust-report|errors|lopo-scratch|lopo-ft|lopo-report"; exit 2;;
 esac

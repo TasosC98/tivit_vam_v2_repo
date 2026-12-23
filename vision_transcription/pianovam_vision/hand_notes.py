@@ -637,6 +637,11 @@ def train_model(cfg: Dict[str, Any], train_sets: Sequence[NoteSet], seed: int, l
     device = pick_device(cfg)
     model = build_note_model(cfg).to(device)
     model.hn = hn
+    init = str(hn.get("init_from", "") or "")
+    if init:                      # fine-tuning: start from a trained model's weights (same architecture)
+        ck = torch.load(init, map_location="cpu", weights_only=False)
+        model.load_state_dict(ck["model"])
+        log(f"  initialised from {init}")
     W = int(hn.get("window_notes", 64))
     sets = [s for s in train_sets if len(s) >= W]
     if len(sets) < len(train_sets):

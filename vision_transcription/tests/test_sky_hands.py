@@ -351,3 +351,100 @@ def test_landmark_tool_names_outputs_and_turns_upside_down_cameras_back(tmp_path
     pairs.write_text(f"{video}\tsame\n{video}\tsame\n")
     with pytest.raises(SystemExit, match="used twice"):
         E.read_pairs(str(pairs))
+
+
+# ------------------------------------------------------------------ parts 11-13
+def _zeroshot(tmp_path, monkeypatch):
+    cfg = _tree(tmp_path)
+    tags = tmp_path / "tags.json"
+    SH.cmd_tags(cfg, tags, ["train", "valid"])
+    models = _fake_hand_models(monkeypatch)
+    zs = tmp_path / "zeroshot"
+    SH.cmd_evaluate(cfg, tags, models, zs, ["train", "valid", "test"])
+    return cfg, tags, models, zs
+
+
+def test_robustness_damages_the_test_landmarks_and_reports_the_fixed_criterion(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("pretty_midi")
+    cfg, tags, models, zs = _zeroshot(tmp_path, monkeypatch)
+    out = tmp_path / "robust"
+    SH.cmd_robust(cfg, tags, models, out, [("drop", 0.5), ("swap", 0.2)], ["test"])
+    assert sorted(p.name for p in out.iterdir()) == ["drop0.5", "swap0.2"]
+    assert [p.stem for p in (out / "drop0.5").glob("*.npz")] == ["P04_graded_c_r1"]     # test clips only
+    with np.load(out / "drop0.5" / "P04_graded_c_r1.npz") as z, np.load(zs / "P04_graded_c_r1.npz") as c:
+        assert json.loads(str(z["meta"]))["perturbation"] == "drop:0.5"
+        assert c["present"].all() and not z["present"].all()                           # hands removed
+        assert np.array_equal(z["rows"], c["rows"]) and {"s_ayf", "p_seq__j0.0_s1"} <= set(z.files)
+    with np.load(out / "swap0.2" / "P04_graded_c_r1.npz") as z2:                       # one fixed draw per clip
+        SH.cmd_robust(cfg, tags, models, tmp_path / "again", [("swap", 0.2)], ["test"])
+        with np.load(tmp_path / "again" / "swap0.2" / "P04_graded_c_r1.npz") as z3:
+            assert np.array_equal(z2["s_ayf"], z3["s_ayf"])
+    capsys.readouterr()
+    SH.cmd_robust_report(cfg, out, zs)
+    text = capsys.readouterr().out
+    assert "clean" in text and "drop0.5" in text and "PRIMARY  drop0.5" in text and "PRIMARY  swap0.2" in text
+    assert "(only 2 primary damages were run)" in text and text.strip().splitlines()[-1].startswith("SKR ")
+    with pytest.raises(SystemExit, match="bad damage"):
+        SH.parse_tests("blur:0.1")
+
+
+def test_error_analysis_shows_which_label_each_method_follows(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("pretty_midi")
+    cfg, tags, models, zs = _zeroshot(tmp_path, monkeypatch)
+    capsys.readouterr()
+    SH.cmd_errors(cfg, zs, 0.0)
+    text = capsys.readouterr().out
+    assert "DIAGNOSIS ONLY" in text and "in a chord" in text and "black keys" in text
+    # P04's note 0: the hand label has another finger; the stand-in model gives the automatic label
+    assert "automatic label differs from the hand label: 1 of 10" in text
+    assert "KeyWise-H  gives the hand label   0.0 %, the automatic label 100.0 %" in text
+
+
+def test_lopo_trains_without_the_test_player_on_tiers_a_b_and_reports_on_the_same_notes(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("pretty_midi")
+    from pianovam_vision import hand_notes as HN
+
+    cfg, tags, models, zs = _zeroshot(tmp_path, monkeypatch)
+    seen = []
+
+    def train(c, sets, seed, log, monitor=()):
+        seen.append((c["hand_notes"]["init_from"], seed, [s.meta["record_time"] for s in sets],
+                     [s.y.copy() for s in sets], c["hand_notes"]["lr"]))
+        return NS(level=0.0, parameters=lambda: iter([NS(device="cpu")])), NS(to_dict=lambda: {})
+
+    monkeypatch.setattr(HN, "train_model", train)
+    monkeypatch.setattr(HN, "save_model", lambda path, *a, **k: Path(path).write_text("m"))
+    init = tmp_path / "init"
+    for s in (1, 2):
+        (init / f"official_s{s}").mkdir(parents=True)
+        (init / f"official_s{s}" / "model.pt").write_text("pianovam")
+    players = ["P03", "P04", "P05"]
+    runs, pred = tmp_path / "runs", tmp_path / "pred"
+    SH.cmd_lopo(cfg, tags, "configs/hand_notes.yaml", [], "sky", runs, pred, [1, 2], players, None)
+    SH.cmd_lopo(cfg, tags, "configs/hand_notes.yaml", ["hand_notes.lr=0.0003"], "skyft", runs, pred, [1, 2],
+                players, str(init))
+    assert len(seen) == 2 * 3 * 2 and (runs / "sky_p04_s2" / "DONE").exists()
+    for init_from, seed, rts, ys, lr in seen:
+        held = [p for p in players if not any(rt.startswith(p) for rt in rts)]
+        assert len(held) == 1 and "P01_technique1_a_r1" in rts                     # the test player never trains
+        assert init_from == ("" if lr == 0.001 else str(init / f"official_s{seed}" / "model.pt"))
+        for y in ys:                                                               # tier C (every 3rd note) hidden
+            assert (y == H.IGNORE).sum() >= len(y) // 3 - 1
+    assert sorted(p.name for p in pred.iterdir()) == ["sky_s1", "sky_s2", "skyft_s1", "skyft_s2"]
+    n = len(seen)
+    SH.cmd_lopo(cfg, tags, "configs/hand_notes.yaml", [], "sky", runs, pred, [1, 2], players, None)
+    assert len(seen) == n                                                          # done folds are not redone
+    capsys.readouterr()
+    monkeypatch.setattr(SH, "LOPO_PLAYERS", tuple(players))
+    SH.cmd_lopo_report(cfg, zs, pred, ["sky", "skyft"], players)
+    text = capsys.readouterr().out
+    assert "fine-tuned on SKY (from PianoVAM), seq" in text and "zero-shot (PianoVAM, part 10), seq" in text
+    assert "criterion (fixed before running" in text and "skyft - sky" in text
+    assert text.strip().splitlines()[-1].startswith("SKL primary=skyft")
+    f = pred / "sky_s1" / "P04_graded_c_r1.npz"                                    # predictions on other notes
+    with np.load(f) as z:
+        d = {k: z[k] for k in z.files}
+    d["rows"] = d["rows"][::-1]
+    np.savez_compressed(f, **d)
+    with pytest.raises(SystemExit, match="other notes"):
+        SH.cmd_lopo_report(cfg, zs, pred, ["sky", "skyft"], players)

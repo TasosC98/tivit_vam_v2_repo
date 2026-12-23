@@ -998,3 +998,50 @@ mean of 3 seeds, test players P04 / P06 / P07:
   (the PianoVAM corruption tests, pre-registered; no training); error analysis on the human
   labels (no training); KeyWise-H trained / fine-tuned on SKY with LOPO (new weights:
   professor first).
+
+### Parts 11-13: fixed 2026-12-23 BEFORE running (after part 10's result; the user asked for all three)
+
+**Part 11 -- robustness on SKY (no training, no model change).** Does KeyWise-H's PianoVAM
+claim -- it holds up where the landmarks are bad, the rules do not -- hold on an independent
+dataset? Test players P04 / P06 / P07, tiers A+B; PianoVAM's nine test-time damages with the
+same code and the same draw per clip and damage (`hand_notes.perturb_track`): corners off by
+1/4, 1/2, 1 key (0.005 / 0.01 / 0.02 of the width), landmark noise 0.1 / 0.25 key, hand tags
+swapped on 5 / 20 % of the frames, a hand missing on 20 / 50 % of the frames. The 12 zero-shot
+models (part 10) and the rules on the same damaged landmarks; every level and seed reported.
+* Model that carries the claim: landmark damages = the level chosen on P03 (no jitter); wrong
+  corners = jitter 1/4 key (PianoVAM round 2's setting for corners from a detector).
+* Criterion per damage: KeyWise-H (note sequence, mean of 3 seeds) - At Your Fingertips, hand
+  + finger, >= +5 points AND the 95 % CI (clips resampled) above 0.
+* Primary damages = PianoVAM's headline ones: noise 1/4 key, tags swapped on 20 %, hands missing
+  on 50 %, corners off by 1/2 key. **Robustness holds on SKY if all four hold**; the other
+  five are reported only.
+
+**Part 12 -- error analysis (diagnosis, decides nothing).** Test players, the chosen level
+(no jitter) and At Your Fingertips, on the 2,269 hand-labelled notes and on tiers A+B: hand +
+finger by kind of note (single / chord, white / black, register, labelled finger, hand), who
+is right when the other is wrong, kinds of mistake (no decision, wrong hand, finger off by 1 /
+2+, toward the thumb or the little finger), the commonest finger confusions, and -- where the
+release's automatic label differs from the hand label -- which of the two each method gives.
+
+**Part 13 -- KeyWise-H TRAINED on SKY (NEW WEIGHTS; same architecture; the user asked for it,
+with a separate report for the professor).** Leave one player out over P03-P07 (as the notes):
+fold Pk tests Pk; the four other professionals + P08 (240523) train; 220819 is left out
+(MediaPipe fails there). Nothing is chosen (fixed recipe, fixed 3,000 steps, the last weights),
+so no validation player. Training labels: tiers A+B (tier C ignored); clips with fewer than 64
+notes do not train (the recipe's window) but are evaluated. Two recipes, 3 seeds each, 5 folds:
+* `sky` = from scratch: `configs/hand_notes.yaml` unchanged, no corner jitter (SKY's corners
+  are exact; PianoVAM round 2's rule);
+* `skyft` = fine-tuned: the same, started from PianoVAM's `official_keyrel` model of the same
+  seed, learning rate 1e-3 / 3 = 3e-4 (the ratio the note fine-tuning used, 6e-4 -> 2e-4).
+* Evaluation pooled over the folds (558 clips), on the notes and labels of part 10, against the
+  rules and the zero-shot model (no jitter; that level was chosen on P03, also a test fold
+  here; 0 and 1/8 key were tied).
+* **Primary criterion: `skyft`, note sequence, mean of 3 seeds, tiers A+B: hand >= 98 % AND
+  hand + finger >= At Your Fingertips + 5** (the rule of part 10). Reported with 95 % CIs:
+  sky / skyft - AYF, - zero-shot, skyft - sky, on A+B and on the human labels (human: report
+  only). Caveat written now: the models learn from the release's automatic labels, so a gain on
+  those labels can be learning the labeller; the hand-labelled notes are the check.
+
+Runbook (SERVER, after `git pull`): `bash scripts/sky_all.sh start` runs jobs SKH_robust ->
+SKH_robust_report -> SKH_errors -> SKH_lopo_scratch -> SKH_lopo_ft -> SKH_lopo_report
+(`scripts/jobs_sky.txt` parts 11-13; ~15 min + ~5 min + ~5 h).
