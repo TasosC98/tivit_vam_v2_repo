@@ -1045,3 +1045,96 @@ notes do not train (the recipe's window) but are evaluated. Two recipes, 3 seeds
 Runbook (SERVER, after `git pull`): `bash scripts/sky_all.sh start` runs jobs SKH_robust ->
 SKH_robust_report -> SKH_errors -> SKH_lopo_scratch -> SKH_lopo_ft -> SKH_lopo_report
 (`scripts/jobs_sky.txt` parts 11-13; ~15 min + ~5 min + ~5 h).
+
+### Parts 11-13: results (runner, 2026-12-23, all 6 jobs done; robustness 7.2 min, 30 trainings 7.5-7.8 min each)
+
+**Part 11, robustness (`results/SKH_robust.txt`): pre-registered verdict DOES NOT HOLD (3 of 4
+primary damages).** Test P04 / P06 / P07, A+B, 33,705 notes, hand + finger %, note sequence,
+mean of 3 seeds:
+
+| damage | jit 0 | jit 1/8 | jit 1/4 | jit 1/2 | AYF | key-ROI | tip | hand: jit 0 / jit 1/4 / AYF |
+|---|---|---|---|---|---|---|---|---|
+| clean | 89.6 | 89.8 | 88.3 | 84.1 | 89.0 | 87.4 | 88.1 | 98.8 / 98.7 / 98.5 |
+| corners 1/4 key | 62.3 | 84.3 | 87.0 | 83.5 | 61.7 | 62.6 | 61.1 | 96.1 / 98.6 / 97.1 |
+| corners 1/2 key | 44.8 | 64.5 | 79.0 | 82.4 | 44.8 | 46.4 | 44.4 | 89.1 / 97.5 / 93.6 |
+| corners 1 key | 28.4 | 37.8 | 54.9 | 74.2 | 29.5 | 30.2 | 29.2 | 75.7 / 89.5 / 83.5 |
+| noise 0.1 key | 89.6 | 89.8 | 88.2 | 84.1 | 88.8 | 87.1 | 87.8 | 98.8 / 98.7 / 98.5 |
+| noise 1/4 key | 89.1 | 89.6 | 87.9 | 83.9 | 87.3 | 86.3 | 85.1 | 98.7 / 98.7 / 98.5 |
+| tags swapped 5 % | 89.2 | 89.2 | 87.5 | 83.1 | 85.4 | 84.1 | 84.0 | 98.3 / 98.2 / 94.5 |
+| tags swapped 20 % | 84.3 | 83.6 | 81.3 | 77.2 | 71.9 | 71.0 | 70.5 | 92.8 / 92.6 / 79.7 |
+| hand missing 20 % | 88.8 | 89.1 | 87.1 | 81.9 | 71.8 | 82.4 | 70.5 | 97.9 / 98.5 / 79.2 |
+| hand missing 50 % | 82.8 | 84.4 | 80.9 | 74.2 | 52.1 | 71.3 | 44.9 | 93.2 / 97.7 / 57.6 |
+
+* Criterion (KeyWise-H - AYF >= +5 and CI > 0): PRIMARY corners 1/2 key (jitter 1/4) 79.0 vs
+  44.8 = +34.2 [+29.5, +38.6] holds; noise 1/4 key (jitter 0) 89.1 vs 87.3 = **+1.8 [+1.2,
+  +2.5] does not hold**; tags 20 % +12.3 [+11.4, +13.2] holds; hands missing 50 % +30.6 [+29.4,
+  +31.9] holds. Secondary (report only): corners 1/4 key +25.3, 1 key +25.4, drop 20 % +17.0
+  hold; noise 0.1 +0.8, swap 5 % +3.8 do not.
+* Reading (not tested): noise hurts NO method here (AYF 89.0 -> 87.3, model 89.6 -> 89.1),
+  and on PianoVAM it did not hurt the rule either (key-ROI 85.9 -> 85.4; model 93.2): there the
+  "+7.8 under noise" was the clean gap. So this damage cannot separate the methods; with a
+  clean gap of +0.6 it could not pass. Not a reason to change the verdict, which stays
+  "does not hold". Where a damage does hurt the rules (swapped tags, missing hands, wrong
+  corners), the model's lead replicates on SKY, larger than the +5 asked: the rules lose 17-44
+  points, the model 5-9. As on PianoVAM, wrong corners need the jitter-trained model (no
+  jitter: 44.8 = the rules).
+
+**Part 12, error analysis (`results/SKH_errors.txt`; diagnosis only, zero-shot model jitter 0
+vs AYF, test players).**
+* Hand-labelled notes (2,269): 79.2 vs 80.5. Hardest for both: right hand (73.0 vs 75.5), C5
+  and above (67.5 vs 71.7), labelled fingers 3 / 4 (64.4 / 58.9 vs 67.5 / 62.0); easiest:
+  below C3 (94.3 both), finger 5 (93.2 vs 88.0). Chords 82.2 = 82.3; single notes 76.4 vs 78.8.
+* Mistakes are the finger, not the hand: wrong hand 0.4 / 0.5 %, finger off by one 17.8 /
+  17.3 %, off by 2+ 2.6 / 1.7 %. KeyWise-H errs toward the little finger (14.0 % vs AYF
+  10.7 %; AYF toward the thumb 8.3 vs 6.4); its commonest confusion is 4 -> 5 (20 % of its
+  finger mistakes; AYF 16 %).
+* **The labels disagree with each other:** on 468 of the 2,269 hand-labelled notes (20.6 %)
+  the release's motion-capture label differs from the hand label. There both video methods
+  give the motion-capture label (62.9 / 61.5 %), rarely the hand label (30.3 / 32.1 %). Where
+  the two labels agree (1,801 notes): KeyWise-H 91.9 %, AYF 93.1 %. So the ~80 % on the hand
+  labels is mostly these 468 notes: landmarks from the video and motion capture agree there,
+  the annotators chose another finger (we cannot tell who is right).
+* Tiers A+B (33,705): +0.6 overall; KeyWise-H ahead in chords (+0.9), below C3 (+2.6), fingers
+  4 / 5 (+2.4 / +3.6), left hand (+1.4); level elsewhere.
+
+**Part 13, KeyWise-H trained on SKY (`results/SKH_lopo.txt`, NEW WEIGHTS): pre-registered
+criterion NOT PASSED.** All 30 trainings ran (3,000 steps, last weights); the fine-tuned runs
+loaded `official_keyrel/official_s<seed>`; in every fold 185-190 of the 450-463 training clips
+(13-15 % of the labelled notes; 263-275 clips, 42.8k-49.6k notes train) have fewer than 64
+notes and do not train (the recipe's window, fixed in advance). Pooled 558 clips (62,737 notes A+B), mean of 3 seeds:
+
+| method | hand | h+f A+B | tier A | tier B | tier C | human (2,269) | seeds h+f |
+|---|---|---|---|---|---|---|---|
+| `skyft` fine-tuned, seq (primary) | 98.85 | 88.91 | 92.18 | 72.18 | 61.46 | 81.62 | 88.9 / 89.0 / 88.8 |
+| `skyft` frame read-out | 98.75 | 88.79 | 92.02 | 72.30 | 60.41 | 81.50 | 88.7 / 88.9 / 88.7 |
+| `sky` from scratch, seq | 98.80 | 88.09 | 91.50 | 70.64 | 60.80 | 80.71 | 88.1 / 88.1 / 88.0 |
+| `sky` frame read-out | 98.72 | 88.32 | 91.66 | 71.22 | 59.97 | 80.86 | 88.4 / 88.3 / 88.3 |
+| zero-shot (part 10), seq | 98.41 | 87.11 | 90.73 | 68.58 | 58.69 | 79.23 | 87.2 / 86.7 / 87.4 |
+| At Your Fingertips | 98.31 | 86.42 | 90.35 | 66.33 | 56.94 | 80.52 | |
+| key-ROI rule | 98.48 | 85.17 | 89.74 | 61.83 | 56.08 | 80.52 | |
+| nearest fingertip | 98.30 | 85.35 | 89.19 | 65.72 | 56.40 | 79.81 | |
+| pitch split C4 | 79.42 | - | | | | | |
+
+* Criterion: hand 98.85 >= 98 yes; hand + finger 88.91 vs AYF 86.42 = **+2.49 [+2.01, +2.99]**,
+  needed +5 -> **NOT PASSED**.
+* A+B, all significant: sky - AYF +1.66 [+1.23, +2.11]; sky - zero-shot +0.98 [+0.60, +1.38];
+  skyft - AYF +2.49; skyft - zero-shot +1.80 [+1.38, +2.22]; skyft - sky +0.83 [+0.62, +1.02].
+  Fine-tuned > from scratch > zero-shot, every seed within 0.2.
+* Human labels, all **not significant**: sky - AYF +0.19 [-1.58, +1.05]; skyft - AYF +1.10
+  [-0.41, +2.46]; skyft - zero-shot +2.39 [+0.00, +3.58]; skyft - sky +0.91 [-0.45, +1.41].
+* Per fold (skyft vs AYF): P03 86.4 vs 84.8, P04 91.4 vs 89.7, P05 85.2 vs 82.5, P06 90.7 vs
+  88.0, P07 92.9 vs 89.4 (ahead in all 5). Gain mostly on tiers B / C (+5.9 / +4.5; tier A +1.8).
+* The note-sequence part adds nothing on SKY (seq = frame read-out within 0.3).
+* Reading (not tested): the pre-registered caveat applies. The gain is on the labels the
+  model learns from and does not show on the hand labels, where part 12 says the remaining
+  disagreement is mostly between the two kinds of label.
+
+**Parts 10-13 together (reading for the user and the professor; no further run proposed).**
+On SKY's clean landmarks a learned hand model is only a little better than the best rule
+(+0.6 zero-shot, +2.5 trained on SKY, both on the automatic labels; nothing measurable on
+the hand labels). Where the landmarks are damaged (swapped tags, missing hands, wrong corners
+with jitter training) its lead replicates on an independent dataset (+12 to +34). For paper 2:
+the hand model's case is robustness to poor landmarks (e.g. video in the wild), not accuracy
+on clean studio landmarks. Both pre-registered tests (part 10, part 11) and part 13's criterion
+failed and are reported as such. Not done, on purpose: any new recipe (e.g. a shorter window
+for the short clips) would be chosen after seeing these test results.
