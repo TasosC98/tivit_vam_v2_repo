@@ -882,3 +882,57 @@ SKN3b thresholds 0.60 / 0.40 (valid P03; the same on fold P07), the other folds 
   (-3.8 significant), KeyWise ahead on onset+offset@50 (+4.9 significant).
 * **The released V2N is not a threshold problem.** Thresholds chosen on valid do not help
   (our split 1.1 -> 0.8, LOPO 5.9 -> 4.3): on SKY it misses the notes, not only the cut-off.
+
+### Part 9: threshold diagnosis, results (runner, 2026-12-23 01:10, all 31 jobs done)
+
+**DIAGNOSIS ONLY: the test data are used, so nothing here is a result or a choice.** All 30
+KeyWise runs (none picked): saved test outputs re-decoded at onset 0.5 / 0.6 / 0.7 / 0.8 / 0.9,
+every other decode setting as chosen on valid; each run first reproduced its own reported
+score at valid's threshold (`results/diag/threshold_check/`). On@50 %; ratio = predicted /
+reference notes; "best" = the best of the five thresholds ON TEST, an upper bound.
+
+| protocol: test <- valid | runs | valid chose | On@50 there | best on test | On@50 there | gain |
+|---|---|---|---|---|---|---|
+| our split: P04 / P06 / P07 <- P03 | SKE1 s1 / s2 / s3, SKE4 s2 / s3 | 0.9 / 0.8 / 0.8 / 0.9 / 0.9 | 49.0 / 79.0 / 75.9 / 68.7 / 72.0 | 0.7 / 0.7 / 0.7 / 0.8 / 0.8 | 62.8 / 83.5 / 77.3 / 80.5 / 82.2 | +13.8 / +4.5 / +1.4 / +11.8 / +10.1 |
+| LOPO P03 <- P04 | SKL1 s1 / s2 / s3, SKL4 s2 / s3 | 0.9 (all) | 84.1 / 79.5 / 78.1 / 92.3 / 88.1 | 0.8 / 0.8 / 0.8 / 0.8 / 0.7 | 88.2 / 84.8 / 83.0 / 93.5 / 91.7 | +4.1 / +5.4 / +5.0 / +1.3 / +3.6 |
+| LOPO P04 <- P05 | same | 0.9 (all) | 83.0 / 85.4 / 83.2 / 83.1 / 84.7 | the same | the same | 0 (all) |
+| LOPO P05 <- P06 | same | 0.9 (all) | 93.4 / 91.2 / 92.7 / 91.5 / 92.8 | 0.9 / 0.8 / 0.9 / 0.9 / 0.8 | 93.4 / 92.1 / 92.7 / 91.5 / 93.8 | 0 / +0.9 / 0 / 0 / +1.0 |
+| LOPO P06 <- P07 | same | 0.8 / 0.9 / 0.8 / 0.8 / 0.8 | 90.9 / 90.8 / 89.5 / 92.8 / 92.9 | 0.8 (all) | 90.9 / 91.0 / 89.5 / 92.8 / 92.9 | 0 / +0.2 / 0 / 0 / 0 |
+| LOPO P07 <- P03 | same | 0.8 / 0.8 / 0.9 / 0.9 / 0.9 | 86.1 / 72.0 / 77.6 / 83.7 / 85.5 | 0.9 / 0.7 / 0.8 / 0.8 / 0.8 | 86.8 / 73.1 / 83.6 / 89.3 / 87.7 | +0.7 / +1.1 / +6.0 / +5.7 / +2.2 |
+
+* **Our split: the threshold chosen on the one valid player is the main cause** (gain median
+  +10.1, +1.4 to +13.8). The five numbers are exactly those of the 2026-12-11 diagnostic,
+  now with each run's own decode settings. Not all of it: even at the best test threshold
+  seed 1 stays at 62.8 and the runs predict 0.66-0.92 of the notes (0.43-0.81 at valid's
+  choice), so part is the model (one training player of this camera).
+* **LOPO: valid's choice costs little.** Right (best on test) in 12 of 25 runs; <= 1.0 point in
+  the folds P04, P05, P06. The cost is in fold P03 (all 5 runs, +1.3 to +5.4) and fold P07
+  (4 runs +1.1 to +6.0; SKL1 s1 the other way, +0.7 at 0.9). Over the 25 runs median +0.2,
+  mean +1.5 per fold (upper bounds). At the best test threshold LOPO predicts 0.84-1.00 of
+  the notes (0.70-0.98 at valid's choice).
+* Direction: test prefers a lower threshold in 17 of 30 runs, a higher one in 1, the same in
+  12. The best on test is always 0.7-0.9 (never 0.5 / 0.6): the grid is not the problem.
+* **Decision proposed (Claude, 2026-12-23; the user decides): no new decoding variant.** A rule
+  designed now, after seeing which way test goes, would be a choice informed by test even if
+  its value were set on valid; and in LOPO (the proposed main protocol) there is little to
+  gain. Report the diagnosis as an analysis ("best of five thresholds on test, an upper
+  bound"); it is one more reason for LOPO (one valid player for three test players can cost
+  up to 13.8 points). The part that remains (the model less sure on unseen players) could
+  only be fixed in the model or its training data: a model change, for the professor first.
+
+### Part 10: status (runner, 2026-12-23)
+
+* `SKH_landmarks` done: 724 of 724 clips (0.9 h). `SKH_train_cj0025` / `SKH_train_cj01` done
+  (3 seeds each): all 12 hand models present.
+* **`SKH_tags` stopped** (03:04): session 220819 (P01, P02, P08, P09; 9,238 notes of tiers
+  A+B) -- the key-ROI rule's hand is the labels' hand for 16.8 % (tags as stored) / 25.8 %
+  (swapped). Together only 42.6 %, so on most notes NO hand is seen on the note's frames,
+  and where one is, the hand is near random: not a question of tags; landmarks and notes
+  do not meet (in space or in time) in this session. The other sessions were not printed
+  (the check stopped at the first); it now names every session before it stops.
+* Next: `bash scripts/sky_hands.sh diagnose` (`sky_hands diagnose`; training + valid players
+  only, nothing chosen): per camera set-up, for the landmarks as read and read in the
+  wrong ways (mirrored in x / y, turned by 180 deg, the video's fps x2 / /2), how many notes
+  have a hand on their frames, the tag agreement, how many have a fingertip within 1/4 key
+  one frame after the onset, and the time shift (-3..+3 s) where most do. Its output says
+  what to fix (a reading fix is a bug fix: no model change); then `tags` runs again.

@@ -162,6 +162,55 @@ def test_unclear_tags_stop():
     with pytest.raises(SystemExit, match="only"):
         SH.choose_tags({"240828": {"stored": 50, "swapped": 60, "n": 100}})
     assert SH.choose_tags({"x": {"stored": 1, "swapped": 95, "n": 100}})["swap"] == {"x": True}
+    with pytest.raises(SystemExit) as e:          # every session is named before stopping
+        SH.choose_tags({"220819": {"stored": 17, "swapped": 26, "n": 100},
+                        "240828": {"stored": 1, "swapped": 95, "n": 100}})
+    assert "220819" in str(e.value) and "240828" in str(e.value) and "diagnose" in str(e.value)
+
+
+def test_diagnosis_finds_how_the_landmarks_were_read_wrongly(tmp_path, capsys):
+    pytest.importorskip("pretty_midi")
+    from pianovam_vision.metadata import recordings_from_cfg
+
+    cfg = _tree(tmp_path)
+    rec = {r.record_time: r for r in recordings_from_cfg(cfg)}["P01_technique1_a_r1"]
+    d = SH._diag_clip(cfg, rec, 30.0, 8)
+    v = d["variants"]
+    assert d["notes"] == 6 and d["after_end"] == 0 and d["native_fps"] == 30.0
+    assert v["as read"]["near0"] == 1.0 and v["as read"]["best_shift"] == 0
+    assert v["as read"]["seen"] == v["as read"]["other"] == 6               # tags mirrored, as PianoVAM
+    # the fake hands sit almost mirror-symmetric and never move (so the fps readings cannot
+    # differ here): a mirrored reading misses the outer keys (7 of 9 notes near) and flips the hands
+    for wrong in ("mirror x", "turn 180"):
+        assert v[wrong]["near0"] == pytest.approx(7 / 9) and v[wrong]["same"] > v[wrong]["other"], wrong
+    # the landmarks mirrored left-right: now only the mirrored reading fits
+    jp = H.skeleton_json_path(cfg, rec.record_time)
+    raw = json.loads(jp.read_text())
+    for fr in raw.values():
+        for tag in fr:
+            fr[tag] = [[1.0 - x, y, z] for x, y, z in fr[tag]]
+    jp.write_text(json.dumps(raw))
+    v = SH._diag_clip(cfg, rec, 30.0, 8)["variants"]
+    assert v["mirror x"]["near0"] == 1.0 and v["as read"]["near0"] == pytest.approx(7 / 9)
+    SH.cmd_diagnose(cfg, ["train", "valid"])
+    out = capsys.readouterr().out
+    assert "220819_P01" in out and "240828_P03" in out and "mirror x" in out
+    with pytest.raises(SystemExit, match="training and valid"):
+        SH.cmd_diagnose(cfg, ["valid", "test"])
+
+
+def test_near_curve_counts_missing_hands_as_not_near():
+    from pianovam_vision.labels import Note
+
+    cx, _, _ = H.key_layout()
+    pts = np.zeros((20, 2, 21, 3), np.float32)
+    pts[:, 1, list(H.FINGERTIPS), 0], pts[:, 1, list(H.FINGERTIPS), 1] = cx[60 - 21], 0.8
+    present = np.zeros((20, 2), bool)
+    present[:9, 1] = True                                    # the right hand only in frames 0-8
+    tr = H.SkeletonTrack(pts, present)
+    notes = [Note(0.0, 0.1, 60, 64), Note(0.2, 0.3, 60, 64)]  # read at frames 1 and 7 (fps 30)
+    # -6: frame -5 (before the video) and 1; 0: 1 and 7; +6: 7 and 13 (no hand)
+    assert list(SH.near_curve(tr, notes, 30.0, [-6, 0, 6])) == [0.5, 1.0, 0.5]
 
 
 def test_native_fps_auto_reads_the_clip_meta(tmp_path):

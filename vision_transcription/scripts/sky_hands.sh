@@ -7,6 +7,8 @@
 #                                         restartable: finished clips are skipped)
 #   bash scripts/sky_hands.sh tags        hand-tag convention per session, chosen on the
 #                                         training + valid players only -> results/SKH_tags.json
+#   bash scripts/sky_hands.sh diagnose    when tags stops: where the landmarks and the notes
+#                                         disagree, per camera set-up (training + valid only)
 #   bash scripts/sky_hands.sh evaluate    the 12 hand models (4 jitter levels x 3 seeds) + the
 #                                         rules on every clip -> out/sky_hands/zeroshot/*.npz (GPU)
 #   bash scripts/sky_hands.sh report      the tables, the level chosen on valid, the criterion
@@ -80,6 +82,10 @@ do_tags() {
   python -m pianovam_vision.sky_hands tags --config "$CONFIG" --out "$TAGS" --splits train,valid
 }
 
+do_diagnose() {
+  python -m pianovam_vision.sky_hands diagnose --config "$CONFIG" --splits train,valid
+}
+
 do_evaluate() {
   local -a args=()
   local line
@@ -97,7 +103,8 @@ case "${1:-}" in
   check)     do_check;;
   landmarks) do_landmarks;;
   tags)      do_tags;;
+  diagnose)  do_diagnose;;
   evaluate)  do_evaluate;;
   report)    do_report;;
-  *) echo "usage: bash scripts/sky_hands.sh check|landmarks|tags|evaluate|report"; exit 2;;
+  *) echo "usage: bash scripts/sky_hands.sh check|landmarks|tags|diagnose|evaluate|report"; exit 2;;
 esac

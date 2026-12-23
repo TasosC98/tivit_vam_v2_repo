@@ -20,6 +20,9 @@ Commands (scripts/sky_hands.sh runs them; jobs_sky.txt part 10):
                 TRAINING and VALID players only (never test): the convention under which
                 the key-ROI rule's hand agrees more with the labels; refuses unclear cases.
                 + how well the landmarks line up with the notes in time (report only)
+  diagnose      where landmarks and notes disagree, per camera set-up, training + valid
+                players only: hands seen, tag agreement, fingertips on the pressed key,
+                best time shift, for the landmarks as read and read in the wrong ways
   evaluate      every hand model + the rules on every clip -> one .npz per clip
   report        the tables, the jitter level chosen on valid, the criterion on test
 """
@@ -181,16 +184,22 @@ def choose_tags(counts: Dict[str, Dict[str, int]]) -> Dict[str, Any]:
     Stops when a session has no notes or the better convention explains < 80 % of the
     hands (then the landmarks, corners or labels are wrong, and no tag choice fixes it)."""
     out: Dict[str, Any] = {"swap": {}, "agreement": {}}
+    lines, bad = [], False        # every session is checked and named before stopping
     for s, c in sorted(counts.items()):
         if c["n"] == 0:
-            raise SystemExit(f"session {s}: no labelled notes with landmarks on the non-test players")
+            lines.append(f"session {s}: no labelled notes with landmarks on the non-test players")
+            bad = True
+            continue
         a0, a1 = c["stored"] / c["n"], c["swapped"] / c["n"]
-        best = max(a0, a1)
-        if best < MIN_TAG_AGREEMENT:
-            raise SystemExit(f"session {s}: the key-ROI rule gives the labels' hand for only {100 * a0:.1f} % "
-                             f"(tags as stored) / {100 * a1:.1f} % (swapped) of {c['n']} notes: stopped")
+        ok = max(a0, a1) >= MIN_TAG_AGREEMENT
+        bad |= not ok
+        lines.append(f"session {s}: the key-ROI rule gives the labels' hand for {100 * a0:.1f} % (tags as stored) / "
+                     f"{100 * a1:.1f} % (swapped) of {c['n']} notes: {'clear' if ok else 'only, NOT clear'}")
         out["swap"][s] = bool(a1 > a0)
         out["agreement"][s] = {"stored": round(a0, 4), "swapped": round(a1, 4), "notes": c["n"]}
+    if bad:
+        raise SystemExit("\n".join(lines) + "\nstopped (bash scripts/sky_hands.sh diagnose: where the landmarks "
+                         "and the notes disagree)")
     return out
 
 
@@ -243,6 +252,128 @@ def cmd_tags(cfg: Dict[str, Any], out_json: Path, splits: Sequence[str]) -> None
     out_json.parent.mkdir(parents=True, exist_ok=True)
     out_json.write_text(json.dumps(dec, indent=1), encoding="utf-8")
     print(f"-> {out_json}")
+
+
+# ===================================================================== diagnose
+DIAG_SHIFTS = list(range(-90, 91, 3))      # label frames (30 fps): -3 ... +3 s
+DIAG_MAX_NOTES = 600                       # per clip, for the time-shift search
+# ways the landmarks could be read wrongly: name -> (x -> 1-x, y -> 1-y, fps factor)
+DIAG_VARIANTS = {"as read": (False, False, 1.0), "mirror x": (True, False, 1.0),
+                 "mirror y": (False, True, 1.0), "turn 180": (True, True, 1.0),
+                 "fps x2": (False, False, 2.0), "fps /2": (False, False, 0.5)}
+
+
+def near_curve(track: H.SkeletonTrack, notes: Sequence[Note], fps: float, shifts: Sequence[int],
+               max_notes: int = DIAG_MAX_NOTES, tol: float = 0.25) -> np.ndarray:
+    """Per shift s: the share of ALL notes with a fingertip within ``tol`` white keys of the
+    pressed key at landmark frame onset + 1 + s (a missing hand counts as not near, so
+    every shift has the same notes; ``hands.alignment_curve`` keeps only notes seen at
+    every shift, too few over +-3 s). NaN without notes."""
+    notes = [n for n in notes if H.PITCH_MIN <= n.pitch <= H.PITCH_MAX]
+    if len(notes) > max_notes:
+        notes = [notes[i] for i in np.linspace(0, len(notes) - 1, max_notes).astype(int)]
+    if not notes or not len(track):
+        return np.full(len(shifts), np.nan)
+    cx, hw, ln = H.key_layout()
+    k = np.array([n.pitch - H.PITCH_MIN for n in notes])
+    f = np.array([int(round(n.onset * fps)) + 1 for n in notes])[:, None] + np.asarray(shifts)[None]
+    ok = (f >= 0) & (f < len(track))
+    fc = np.clip(f, 0, len(track) - 1)
+    tips = track.pts[fc][:, :, :, H.FINGERTIPS, :2]                     # (N,S,2,5,2)
+    pres = track.present[fc] & ok[..., None]                             # (N,S,2)
+    kk = (slice(None), None, None, None)
+    dx = np.maximum(np.abs(tips[..., 0] - cx[k][kk]) - hw[k][kk], 0) * H.N_WHITE
+    dy = (np.maximum(tips[..., 1] - ln[k][kk], 0) + np.maximum(-tips[..., 1], 0)) * H.KEY_ASPECT
+    d = np.where(pres[..., None], np.hypot(dx, dy), np.inf).min(axis=(2, 3))   # (N,S)
+    return (d < tol).mean(0)
+
+
+def _diag_clip(cfg: Dict[str, Any], rec, fps: float, lf: int) -> Dict[str, Any]:
+    """One clip's numbers for every way of reading its landmarks (see cmd_diagnose)."""
+    notes, cls, tier, _ = sky_references(cfg, rec)
+    mask = (cls >= 0) & (tier >= 0) & (tier <= 1)
+    raw = H.read_skeleton_json(H.skeleton_json_path(cfg, rec.record_time), swap_tags=False)
+    lm = H.landmark_meta(cfg, rec.record_time)
+    meta = H._skeleton_meta(dict(cfg, hands=dict(cfg.get("hands") or {}, swap_tags=False)), rec)
+    nf = meta["native_fps"]
+    dur = len(raw) / nf if nf else 0.0
+    out: Dict[str, Any] = {"notes": int(mask.sum()), "native_fps": nf, "size": lm.get("size"),
+                           "turned": bool(lm.get("rotate180", False)),
+                           "present": lm.get("present") or {}, "both": lm.get("both_present"),
+                           "after_end": int(sum(1 for n, m in zip(notes, mask) if m and n.onset >= dur)),
+                           "variants": {}}
+    for name, (mx, my, fk) in DIAG_VARIANTS.items():
+        r = raw.copy()
+        if mx:
+            r[..., 0] = 1.0 - r[..., 0]
+        if my:
+            r[..., 1] = 1.0 - r[..., 1]
+        tr = H.project_skeleton(r, rec.corners, meta["native_size"], nf * fk, fps)
+        s = H.fingertip_scores(notes, tr, fps, lf, roi=True)
+        c, _ = H.decide(notes, s)
+        seen = (c >= 0) & mask
+        same = seen & (c // 5 == cls // 5)
+        near = near_curve(tr, notes, fps, DIAG_SHIFTS)
+        ok = np.isfinite(near).all()
+        best = max(range(len(DIAG_SHIFTS)), key=lambda i: (near[i], -abs(DIAG_SHIFTS[i]))) if ok else None
+        out["variants"][name] = {                          # ties: the shift nearest 0
+            "seen": int(seen.sum()), "same": int(same.sum()), "other": int((seen & ~same).sum()),
+            "near0": float(near[DIAG_SHIFTS.index(0)]) if ok else np.nan,
+            "best_shift": int(DIAG_SHIFTS[best]) if ok else None,
+            "near_best": float(near[best]) if ok else np.nan}
+    return out
+
+
+def cmd_diagnose(cfg: Dict[str, Any], splits: Sequence[str]) -> None:
+    """Where do the landmarks and the notes disagree? Per camera set-up (session x player),
+    TRAINING + VALID players only, nothing chosen: how often a hand is seen on a note's
+    frames, how often the key-ROI rule's hand is the labels' hand (either tag convention:
+    'same' / 'other' tag), the share of notes with a fingertip within 1/4 key one frame
+    after the onset, and the time shift (-3..+3 s) where that share is highest -- for the
+    landmarks as read and for the ways they could be read wrongly (mirrored, turned, the
+    video's frame rate off by 2). The way that is right has many notes near a fingertip
+    at a shift near 0, and one tag convention far ahead of the other."""
+    if "test" in splits:
+        raise SystemExit("the diagnosis uses the training and valid players only")
+    fps = float(cfg["labels"]["fps"])
+    lf = int((cfg.get("hands") or {}).get("label_frames", 8))
+    recs = [r for r in recordings_from_cfg(cfg) if r.split in splits]
+    groups: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    missing = 0
+    for r in recs:
+        if not H.skeleton_json_path(cfg, r.record_time).exists():
+            missing += 1
+            continue
+        groups[str(r.session)].append(_diag_clip(cfg, r, fps, lf))
+    print(f"landmark diagnosis on the {'+'.join(splits)} players ({sum(map(len, groups.values()))} clips"
+          f"{f', {missing} without landmarks' if missing else ''}); nothing here chooses anything")
+    print("  seen = notes (tiers A+B) with a hand on their frames; same / other = the key-ROI rule's hand is the "
+          "labels' hand with the tags as stored / swapped;\n  near@0 = notes with a fingertip within 1/4 key one "
+          "frame after the onset; best = the shift (label frames of 1/30 s, + = landmarks later) where near is "
+          "highest (median over clips)")
+    for g, cl in sorted(groups.items()):
+        n = sum(c["notes"] for c in cl)
+        pres = {t: np.mean([c["present"].get(t, np.nan) for c in cl]) for t in ("Left", "Right")}
+        both = np.mean([c["both"] if c["both"] is not None else np.nan for c in cl])
+        fpss = sorted({round(c["native_fps"], 2) for c in cl})
+        sizes = sorted({tuple(c["size"]) for c in cl if c["size"]})
+        turned = "/".join(sorted({"yes" if c["turned"] else "no" for c in cl}))
+        print(f"\n{g}: {len(cl)} clips, {n} notes; video fps {fpss}, size {sizes}, turned by 180 deg for "
+              f"MediaPipe: {turned}; MediaPipe found the hand "
+              f"tagged Left on {100 * pres['Left']:.0f} %, Right {100 * pres['Right']:.0f} %, both "
+              f"{100 * both:.0f} % of frames; notes after the landmarks' end {sum(c['after_end'] for c in cl)}")
+        print(f"  {'reading':10s} {'seen':>6s} {'same':>6s} {'other':>6s} {'near@0':>7s} {'best':>5s} {'near@best':>9s}")
+        for v in DIAG_VARIANTS:
+            vs = [c["variants"][v] for c in cl]
+            seen, same, other = (sum(x[k] for x in vs) for k in ("seen", "same", "other"))
+            w = np.array([c["notes"] for c in cl], np.float64)
+            n0 = np.array([x["near0"] for x in vs]); nb = np.array([x["near_best"] for x in vs])
+            okw = np.isfinite(n0) & (w > 0)
+            shifts = [x["best_shift"] for x in vs if x["best_shift"] is not None]
+            avg = (lambda a: float(np.average(a[okw], weights=w[okw])) if okw.any() else np.nan)
+            print(f"  {v:10s} {100 * seen / max(n, 1):5.1f}% {100 * same / max(n, 1):5.1f}% "
+                  f"{100 * other / max(n, 1):5.1f}% {100 * avg(n0):6.1f}% "
+                  f"{(f'{np.median(shifts):+.0f}' if shifts else '-'):>5s} {100 * avg(nb):8.1f}%")
 
 
 # ===================================================================== evaluate
@@ -519,7 +650,7 @@ def cmd_videos(cfg: Dict[str, Any], out: Path) -> None:
 def main(argv: Optional[Sequence[str]] = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("videos", "landmark-dir", "tags", "evaluate", "report"):
+    for name in ("videos", "landmark-dir", "tags", "diagnose", "evaluate", "report"):
         p = sub.add_parser(name)
         p.add_argument("--config", required=True)
         p.add_argument("overrides", nargs="*")
@@ -527,6 +658,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             p.add_argument("--out", required=True)
         if name == "tags":
             p.add_argument("--out", required=True, help="the decision (JSON)")
+            p.add_argument("--splits", default="train,valid")
+        if name == "diagnose":
             p.add_argument("--splits", default="train,valid")
         if name == "evaluate":
             p.add_argument("--tags", required=True)
@@ -543,6 +676,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         print(H.skeleton_json_path(cfg, "x").parent)
     elif a.cmd == "tags":
         cmd_tags(cfg, Path(a.out), [s.strip() for s in a.splits.split(",") if s.strip()])
+    elif a.cmd == "diagnose":
+        cmd_diagnose(cfg, [s.strip() for s in a.splits.split(",") if s.strip()])
     elif a.cmd == "evaluate":
         cmd_evaluate(cfg, Path(a.tags), a.model, Path(a.out), [s.strip() for s in a.splits.split(",") if s.strip()])
     else:
